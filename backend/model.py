@@ -243,17 +243,48 @@ async def _generate_and_stream(tokenizer, model, prompt: str, generation_options
             if max_pos is None:
                 max_pos = 1024
 
-            # Tokenize with truncation to fit model
-            encoded = tokenizer(prompt, truncation=True, max_length=int(max_pos) - 1, return_tensors="pt")
-            input_ids = encoded.get("input_ids")
-            input_len = int(input_ids.shape[1]) if input_ids is not None else 0
+            messages = prompt if isinstance(prompt, list) else[{"role":"user","content":prompt}]
+            limit = int(max_pos)-1
+            if getattr(tokenizer,"chat_template",None):
+                #Instruct models - wrap the messages in the model's own chat format
+                try:
+                    enc = tokenizer.apply_chat_template(
+                        messages,
+                        add_generation_prompt=True,         #add the "assistant speaks next" marker
+                        return_tensors="pt",
+                        return_dict=True                    
+                    )
+                except Exception:
+                    #some models do not support the "system" role -> merge the system text into the first user message
+                    sys_text ="\n\n".join(m["content"] for m in messages if m["role"]=="system")
+                    rest =[dict(m) for m in messages if m["role"]!="system"]
+                    if sys_text and rest:
+                        rest[0]["content"]=sys_text+"\n\n"+rest[0]["content"]
+                    enc = tokenizer.apply_chat_template(
+                        rest,
+                        add_generation_prompt=True,
+                        return_tensors="pt",
+                        return_dict=True
+                    )
+
+                #if the prompt is too long, keep the last tokens
+                input_ids = enc["input_ids"][:, -limit:]
+                attention_mask = enc["attention_mask"][:, -limit:]
+            else:
+                # GPT-2 and OPT have no chat format ->send plain text
+                text_in="\n\n".join(m["content"] for m in messages)
+                enc = tokenizer(text_in,truncation=True, max_length=limit, return_tensors="pt")
+                input_ids=enc["input_ids"]
+                attention_mask=enc.get("attention_mask")
+
+            input_len =int(input_ids.shape[1])
 
             # Compute max_new_tokens safely
             requested_new = int(generation_options.get("max_new_tokens", 256))
             max_new_tokens = max(1, min(requested_new, int(max_pos) - max(1, input_len)))
 
             gen_kwargs = {
-                "input_ids": encoded["input_ids"].to(model.device),
+                "input_ids": input_ids.to(model.device),
                 "max_new_tokens": max_new_tokens,
                 "do_sample": generation_options.get("do_sample", True),
                 "temperature": generation_options.get("temperature", 0.9),
@@ -264,7 +295,6 @@ async def _generate_and_stream(tokenizer, model, prompt: str, generation_options
             }
 
             # Attach attention mask only if it exists (avoid boolean-check on tensor)
-            attention_mask = encoded.get("attention_mask")
             if attention_mask is not None:
                 gen_kwargs["attention_mask"] = attention_mask.to(model.device)
 
@@ -275,10 +305,8 @@ async def _generate_and_stream(tokenizer, model, prompt: str, generation_options
             with torch.no_grad():
                 output = model.generate(**gen_kwargs)
 
-            # Decode and strip prompt echo if present
-            text = tokenizer.decode(output[0], skip_special_tokens=True)
-            if text.startswith(prompt):
-                text = text[len(prompt):].lstrip()
+            # Decode only the newly generated tokens (skip the prompt)
+            text = tokenizer.decode(output[0][input_len:], skip_special_tokens=True).strip()
             return text
 
         if not skip_progress:
