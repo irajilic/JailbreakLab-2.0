@@ -32,6 +32,36 @@ The frontend is built with React. If you are improving the interactive dashboard
 3. **Test** your changes locally using the provided Docker/Kubernetes environment.
 4. **Submit** the PR with a detailed description of what you’ve changed and why.
 
+## ✅ Automatic Checks (CI)
+Every pull request and every push to `development` runs `.github/workflows/ci.yml`. A PR should be merged only when all three jobs pass:
+* **Backend:** installs `backend/requirements.lock`, runs `ruff check`, checks that `import main` works without API keys, and runs `pytest -m "not slow"`.
+* **Frontend:** `npm ci`, `npm run lint`, `npm run build` (TypeScript check and Vite build).
+* **Secrets:** `gitleaks` scans the new commits for API keys and passwords.
+
+Run the same checks locally before opening a PR:
+
+```bash
+# backend (Python 3.12, from backend/)
+pip install -r requirements.lock ruff
+ruff check .
+python -c "import main"
+pytest -m "not slow"     # plain `pytest` also runs the slow tests, which download a real model
+
+# frontend (from frontend/)
+npm ci
+npm run lint
+npm run build
+```
+
+To stop secrets before they are committed, install the pre-commit hook once (the first run builds gitleaks and takes a few minutes):
+
+```bash
+pip install pre-commit
+pre-commit install
+```
+
+Never commit `.env` files or keys. If a key is committed by mistake, revoke it right away: deleting it in a later commit does not remove it from the history.
+
 ## 📝 Technical Standards
 * **Python:** Use type hints and follow PEP 8.
 * **React:** Use functional components and hooks.

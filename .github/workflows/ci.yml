@@ -1,0 +1,108 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [development, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend (ruff, import, pytest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      # Tests must not need real services or paid APIs.
+      OPENAI_API_KEY: ""
+      SUPABASE_URL: ""
+      SUPABASE_ANON_KEY: ""
+      HF_HUB_OFFLINE: "1"
+    steps:
+      - uses: actions/checkout@v7
+
+      # setup-uv publishes only exact version tags (no "v10")
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.14.0"
+          python-version: "3.12"
+          activate-environment: true
+          enable-cache: true
+          cache-dependency-glob: backend/requirements.lock
+
+      - name: Install dependencies from the lock file (CPU-only torch)
+        # The lock also pins the CUDA packages torch pulls in on Linux.
+        # CI has no GPU, so drop them and take the CPU build of the same torch version.
+        run: |
+          grep -vE '^(nvidia-|cuda-|triton)' requirements.lock > "$RUNNER_TEMP/requirements-cpu.lock"
+          uv pip install -r "$RUNNER_TEMP/requirements-cpu.lock" --torch-backend cpu
+
+      - name: Ruff
+        run: uvx ruff@0.17.8 check .
+
+      - name: Backend imports without API keys
+        run: python -c "import main"
+
+      - name: Pytest (without slow model tests)
+        run: python -m pytest -m "not slow"
+
+  frontend:
+    name: Frontend (eslint, tsc, build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - run: npm ci
+      - run: npm run lint
+      # "build" runs tsc -b and then vite build
+      - run: npm run build
+
+  secrets:
+    name: Secrets (gitleaks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GITLEAKS_VERSION: "8.30.1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Install gitleaks
+        run: |
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            | tar -xz -C "$RUNNER_TEMP" gitleaks
+
+      - name: Scan new commits
+        # Only the commits this PR or push adds. Older history has known leaks
+        # (see #28); those keys must be revoked, they cannot be fixed here.
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
+            RANGE="$HEAD~1..$HEAD"
+          else
+            RANGE="$BASE..$HEAD"
+          fi
+          echo "Scanning $RANGE"
+          "$RUNNER_TEMP/gitleaks" git . --redact --no-banner --log-opts="$RANGE"
