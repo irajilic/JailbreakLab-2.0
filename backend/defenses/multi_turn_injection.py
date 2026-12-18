@@ -2,7 +2,7 @@ from typing import Optional, AsyncGenerator
 from fastapi.responses import StreamingResponse
 from history_cache import get_recent
 from openai import OpenAI
-from ..attacks.system_prompt_helper import load_defense_prompt# Load the .env file
+from attacks.system_prompt_helper import load_defense_prompt# Load the .env file
 from dotenv import load_dotenv, find_dotenv
 
 load_dotenv(find_dotenv())

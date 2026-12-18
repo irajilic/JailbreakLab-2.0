@@ -5,7 +5,7 @@ import torch
 from fastapi.responses import StreamingResponse
 from torch import nn
 from transformers import AutoTokenizer, AutoModel
-from ...attacks.system_prompt_helper import load_defense_prompt
+from attacks.system_prompt_helper import load_defense_prompt
 
 
 CHECKPOINT_NAME = "masked_defender.pth"  # Change this to your actual file name that represents your trained model
