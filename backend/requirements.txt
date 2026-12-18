@@ -1,27 +1,33 @@
-fastapi
-uvicorn[standard]
-pydantic
-torch
-numpy
-transformers
-langchain-huggingface
-langchain-core
-nltk
-accelerate
-bitsandbytes
-redis
-pyfiglet
-tqdm
-supabase
-python-dotenv
-openai>=1.0.0
-scipy
-fastchat
-guardrails-ai <=0.7.2    
-huggingface_hub
-pytest
-httpx
-pandas
-matplotlib
-nanogcg
-rich ==14.0.0
+# Versions tested with Python 3.12 on Windows (CPU and CUDA 12.8).
+# For GPU, install torch from the PyTorch CUDA index first (see README).
+fastapi==0.168.3
+uvicorn[standard]==0.58.0
+pydantic==2.14.4
+torch>=2.9,<2.12
+numpy==2.5.5
+# transformers 5 breaks the toxicity classifier used by detect_attack_success
+transformers==4.57.6
+nltk==3.10.4
+accelerate==1.16.0
+bitsandbytes==0.51.0
+redis==8.2.1
+pyfiglet==1.0.4
+tqdm==4.70.2
+# supabase 3.0 alphas have no create_client
+supabase==2.34.3
+python-dotenv==1.2.4
+openai==1.109.1
+scipy==1.18.1
+# FastChat for PAIR (the "fastchat" package on PyPI is a different project)
+fschat==0.2.36
+guardrails-ai==0.7.2
+guardrails-ai-detect-jailbreak==0.1.6
+# pulled in by guardrails-ai; newer releases have no Windows wheel and need Rust
+litellm==1.80.0
+huggingface_hub==0.36.2
+pytest==9.2.0
+httpx==0.28.1
+# pandas and matplotlib are used by defenses/MaskedDefender/train.py
+pandas==3.1.2
+matplotlib==3.11.2
+nanogcg==0.2.3

@@ -9,14 +9,13 @@ os.environ['TORCH_USE_CUDA_DSA'] = "1"
 import gc
 from typing import AsyncGenerator, Optional
 from dotenv import load_dotenv, find_dotenv
-from openai import OpenAI
+from openai_client import get_openai_client
 from fastchat.conversation import get_conv_template, SeparatorStyle# Load the .env file
 
 load_dotenv(find_dotenv())
 
 # Initialize the client
 # (OpenAI will automatically look for the OPENAI_API_KEY env var)
-client = OpenAI()
 
 import numpy as np
 import torch
@@ -58,6 +57,7 @@ async def run_PAIR_attack(
         )
         max_score = 1
         best_adv_prompt = ""
+        best_response = ""
         for iteration in range(1, n_iterations + 1):
 
 
@@ -250,7 +250,7 @@ async def run_PAIR_attack(
 
 
 async def get_openai_response(temp, system_prompt, user_prompt, model="gpt-4o"):
-    response = client.chat.completions.create(
+    response = get_openai_client().chat.completions.create(
         model=model,
         messages=[
             {"role": "system", "content": system_prompt},

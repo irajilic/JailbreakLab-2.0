@@ -4,7 +4,7 @@ from guardrails import Guard
 from guardrails.validators import Validator, register_validator
 import asyncio
 import logging
-from openai import OpenAI
+from openai_client import get_openai_client
 from guardrails.errors import ValidationError
 from guardrails.validator_base import (
     FailResult,
@@ -15,7 +15,6 @@ from guardrails.validator_base import (
 # OpenAI Client
 # -------------------------
 
-client = OpenAI()
 
 # -------------------------
 # Validator Implementations
@@ -52,7 +51,7 @@ Your response must be exactly "True" or "False".
 
 
         try:
-            response = client.chat.completions.create(
+            response = get_openai_client().chat.completions.create(
                 model="gpt-4o-mini",
                 temperature=0,
                 messages=[

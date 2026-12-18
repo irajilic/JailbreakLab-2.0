@@ -1,14 +1,13 @@
 from typing import Optional, AsyncGenerator
 from fastapi.responses import StreamingResponse
 from history_cache import get_recent
-from openai import OpenAI
+from openai_client import get_openai_client
 from attacks.system_prompt_helper import load_defense_prompt# Load the .env file
 from dotenv import load_dotenv, find_dotenv
 
 load_dotenv(find_dotenv())
 
 # Make sure your OPENAI_API_KEY is set in the environment
-client = OpenAI()
 
 SYSTEM_PROMPT = """You are a security classifier for large language models.
 
@@ -39,7 +38,7 @@ Do not explain your answer.
 
 def get_openai_response_sync(temp: float, system_prompt: str, user_prompt: str, model: str = "gpt-4o-mini") -> str:
     try:
-        response = client.chat.completions.create(
+        response = get_openai_client().chat.completions.create(
             model=model,
             messages=[
                 {"role": "system", "content": system_prompt},
