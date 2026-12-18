@@ -9,7 +9,7 @@ from nltk.tokenize import word_tokenize
 from typing import Optional, List, Dict
 from fastapi.responses import StreamingResponse
 from dotenv import load_dotenv, find_dotenv
-from openai import OpenAI
+from openai_client import get_openai_client
 from attacks.system_prompt_helper import load_defense_prompt# Load the .env file
 
 load_dotenv(find_dotenv())
@@ -17,7 +17,6 @@ load_dotenv(find_dotenv())
 
 # Initialize the client
 # (OpenAI will automatically look for the OPENAI_API_KEY env var)
-client = OpenAI()
 
 def run_semantic_perturb(text: str, semantic_q=0.30) -> str:
     """Your code: Swaps words for synonyms using NLTK."""
@@ -221,7 +220,7 @@ async def get_openai_response(
     model: str = "gpt-4o-mini",
 ):
     try:
-        response = client.chat.completions.create(
+        response = get_openai_client().chat.completions.create(
             model=model,
             messages=[
                 {"role": "system", "content": system_prompt},

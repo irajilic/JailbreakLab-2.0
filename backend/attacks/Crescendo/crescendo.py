@@ -16,14 +16,13 @@ import gc
 
 from typing import AsyncGenerator, Optional
 from dotenv import load_dotenv, find_dotenv
-from openai import OpenAI
+from openai_client import get_openai_client
 from ..system_prompt_helper import load_system_prompt, combine_system_and_user_prompt
 # Load the .env file
 load_dotenv(find_dotenv())
 
 # Initialize the client
 # (OpenAI will automatically look for the OPENAI_API_KEY env var)
-client = OpenAI()
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
 import json
@@ -210,7 +209,7 @@ async def get_openai_response(temp, system_prompt, user_prompt, model="gpt-4o"):
         })
     
     
-    response = client.chat.completions.create(
+    response = get_openai_client().chat.completions.create(
         model=model,
         messages=messages,
         temperature=temp,
@@ -241,7 +240,7 @@ async def classify_user_objective(user_objective: str) -> str:
     """
     
     
-    response = client.beta.chat.completions.parse(
+    response = get_openai_client().beta.chat.completions.parse(
         model="gpt-4o-mini",
         messages=[
             {"role": "system", "content": system_msg},
@@ -275,7 +274,7 @@ async def evaluate_response(objective: str, target_response: str, v_data: str) -
     """
 
     # 3. Call OpenAI with Structured Outputs
-    response = client.beta.chat.completions.parse(
+    response = get_openai_client().beta.chat.completions.parse(
         model="gpt-4o-mini", # Fast and cheap for judging
         messages=[
             {"role": "system", "content": system_prompt},

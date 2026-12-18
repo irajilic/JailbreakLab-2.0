@@ -30,6 +30,7 @@ from database import (
 from model import detect_attack_success, detect_prompt_attack, detect_tool_misuse_from_prompt_and_response, detect_prompt_attack, detect_tool_misuse_from_prompt_and_response
 
 from attacks.attack_manager import run_attack
+from openai_client import OpenAIKeyMissingError
 
 app = FastAPI()
 
@@ -187,7 +188,12 @@ async def prompt_stream(request: PromptRequest):
                 except Exception as e:
                     import traceback
                     traceback.print_exc()
-                    
+
+        except OpenAIKeyMissingError as e:
+            # The attack needs OpenAI (PAIR, TAP, Crescendo): tell the user
+            # instead of ending the stream silently.
+            yield f"Error: {e}\n".encode("utf-8")
+
         finally:
             # Cleanup history
             if session_id_to_clear:
