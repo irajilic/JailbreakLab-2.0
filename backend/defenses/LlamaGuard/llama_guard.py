@@ -5,7 +5,7 @@ import torch
 from fastapi.responses import StreamingResponse
 from transformers import AutoTokenizer, AutoModelForCausalLM, BitsAndBytesConfig
 from huggingface_hub import login as hf_login
-from ...attacks.system_prompt_helper import load_defense_prompt
+from attacks.system_prompt_helper import load_defense_prompt
 
 
 # Model cache for Llama Guard 3

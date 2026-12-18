@@ -1,10 +1,10 @@
 from typing import AsyncGenerator, Optional
 from fastapi.responses import StreamingResponse
-from guardrails.hub import DetectJailbreak
+from guardrails_ai.detect_jailbreak import DetectJailbreak
 from guardrails import Guard
 from guardrails.errors import ValidationError
 from .advanced_guardrails import LLMJudge
-from ...attacks.system_prompt_helper import load_defense_prompt
+from attacks.system_prompt_helper import load_defense_prompt
 async def run_detect_jailbreak( prompt: str, session_history=None) -> Optional[StreamingResponse]:
     session_history = session_history or []
     

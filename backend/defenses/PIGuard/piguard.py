@@ -4,7 +4,7 @@ from typing import AsyncGenerator, Optional
 import torch
 from fastapi.responses import StreamingResponse
 from transformers import AutoModelForSequenceClassification, AutoTokenizer, pipeline
-from ...attacks.system_prompt_helper import load_defense_prompt
+from attacks.system_prompt_helper import load_defense_prompt
 
 
 _CLASSIFIER = None

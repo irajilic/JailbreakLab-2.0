@@ -17,12 +17,7 @@ ARG GUARDRAILS_API_KEY
 # Set it as env var
 ENV GUARDRAILS_API_KEY=${GUARDRAILS_API_KEY}
 
-# Configure Guardrails with the token
-RUN guardrails configure --enable-metrics --enable-remote-inferencing  --token $GUARDRAILS_API_KEY
-
-# Now install the validator
-RUN guardrails hub install hub://guardrails/detect_jailbreak
-
+RUN pip install --no-cache-dir guardrails-ai-detect-jailbreak
 
 # Download only the stopwords corpus at build time
 RUN python -m nltk.downloader -d /usr/share/nltk_data \

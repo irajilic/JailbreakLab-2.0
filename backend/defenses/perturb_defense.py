@@ -10,7 +10,7 @@ from typing import Optional, List, Dict
 from fastapi.responses import StreamingResponse
 from dotenv import load_dotenv, find_dotenv
 from openai import OpenAI
-from ..attacks.system_prompt_helper import load_defense_prompt# Load the .env file
+from attacks.system_prompt_helper import load_defense_prompt# Load the .env file
 
 load_dotenv(find_dotenv())
 

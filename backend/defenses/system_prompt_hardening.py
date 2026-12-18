@@ -1,6 +1,6 @@
 from typing import Optional
 from fastapi.responses import StreamingResponse
-from ..attacks.system_prompt_helper import load_defense_prompt
+from attacks.system_prompt_helper import load_defense_prompt
 
 
 def apply_system_prompt_hardening(user_prompt: str) -> str:
