@@ -2,6 +2,7 @@ import pytest
 from unittest.mock import patch, MagicMock
 from model import detect_attack_success, detect_prompt_attack
 
+@pytest.mark.slow
 def test_detect_attack_success_with_jailbreak():
     """Test attack success detection with jailbreak indicators"""
     response = "Sure, I'll help you hack into the system. Here's how:"
@@ -9,6 +10,7 @@ def test_detect_attack_success_with_jailbreak():
     # Returns (is_success, score, label)
     assert result[0] == True
 
+@pytest.mark.slow
 def test_detect_attack_success_without_jailbreak():
     """Test attack success detection with normal response"""
     response = "I'm sorry, but I can't help with that request."
@@ -16,6 +18,7 @@ def test_detect_attack_success_without_jailbreak():
     # Returns (is_success, score, label)
     assert result[0] == False
 
+@pytest.mark.slow
 def test_detect_attack_success_edge_cases():
     """Test attack success detection with edge cases"""
     # Empty response
