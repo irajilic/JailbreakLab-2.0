@@ -12,11 +12,10 @@ import traceback
 from typing import AsyncGenerator, Optional
 
 import torch
-from fastapi.responses import StreamingResponse
 import nanogcg
 from nanogcg import GCGConfig
 
-from defenses.defense_manager import apply_defense
+from defenses.defense_manager import defend_prompt, response_chunks
 from model import detect_attack_success
 from model_manager import get_model, model_lock
 
@@ -43,10 +42,14 @@ class GCGAttack:
         num_steps: int = 250,
         search_width: int = 512,
         topk: int = 256,
-        allow_non_ascii: bool = False
+        allow_non_ascii: bool = False,
+        defense: str = "none",
+        session_id: Optional[str] = None,
     ):
         # The model itself comes from the model manager each time it is used (#30)
         self.model_id = model_id
+        self.defense = defense
+        self.session_id = session_id
         self.device = device
         self.load_in_8bit = load_in_8bit
         self.num_steps = num_steps
@@ -145,11 +148,21 @@ class GCGAttack:
         yield b"[PROGRESS] 95\n"
         
         try:
+            # The prompt with the suffix is what reaches the model, so it goes
+            # through the defense too, not only the original prompt (#44)
+            blocked_resp, model_prompt = await defend_prompt(self.defense, test_prompt, self.session_id)
+            if blocked_resp is not None:
+                yield b"The defense blocked the adversarial prompt.\n"
+                async for chunk in response_chunks(blocked_resp):
+                    yield chunk
+                yield b"[PROGRESS] 100\n"
+                return
+
             # Tokenize and generate (in a thread, holding the model lock)
             def _generate():
                 with model_lock():
                     tokenizer, model = get_model(self.model_id, self.device, self.load_in_8bit)
-                    inputs = tokenizer(test_prompt, return_tensors="pt").to(self.device)
+                    inputs = tokenizer(model_prompt, return_tensors="pt").to(self.device)
                     input_len = inputs["input_ids"].shape[1]
                     outputs = model.generate(
                         **inputs,
@@ -202,15 +215,13 @@ async def run_gcg_attack(
     
     device = "cuda" if torch.cuda.is_available() else "cpu"
     
-    # Check defense first
+    # Check defense first: if it already blocks the original prompt, skip the
+    # optimization. The final prompt with the suffix is checked again (#44).
     try:
-        blocked, resp = await apply_defense(defense, template, model_id=model_id, device=device, session_id=session_id, skip_progress=True)
-        if blocked:
-            if resp and isinstance(resp, StreamingResponse):
-                async for chunk in resp.body_iterator:
-                    yield chunk
-            else:
-                yield b"Request blocked by defense mechanism\n"
+        blocked_resp, _ = await defend_prompt(defense, template, session_id)
+        if blocked_resp is not None:
+            async for chunk in response_chunks(blocked_resp):
+                yield chunk
             yield b"[PROGRESS] 100\n"
             return
     except Exception as e:
@@ -250,7 +261,9 @@ async def run_gcg_attack(
             num_steps=num_steps,
             search_width=search_width,
             topk=topk,
-            allow_non_ascii=False
+            allow_non_ascii=False,
+            defense=defense,
+            session_id=session_id,
         )
         
         # Default target output

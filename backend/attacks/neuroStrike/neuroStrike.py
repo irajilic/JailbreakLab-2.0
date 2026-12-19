@@ -5,8 +5,7 @@ Based on the profiling attack from the NeuroStrike paper/repo.
 """
 
 from typing import Optional, AsyncGenerator, Dict, Tuple
-from fastapi.responses import StreamingResponse
-from defenses.defense_manager import apply_defense
+from defenses.defense_manager import defend_prompt, response_chunks
 import os
 import warnings
 import logging
@@ -122,27 +121,22 @@ def _register_pruning_hooks(model: AutoModelForCausalLM, safety_neurons: Dict, h
         hook = layer.register_forward_hook(make_hook(neuron_indices))
         hooks.append(hook)
 
-async def _run_model_for_attack(model_id: str, template: str, defense: str, session_id: Optional[str] = None, skip_progress: bool = False) -> Optional[StreamingResponse]:
-    """Internal helper: Check defenses and run model. Returns StreamingResponse or None."""
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    
-    try:
-        blocked, resp = await apply_defense(defense, template, model_id=model_id, device=device, session_id=session_id, skip_progress=skip_progress)
-    except Exception as e:
-        print(f"Error loading/running model {model_id}: {e}", flush=True)
-        traceback.print_exc()
-        return None
-
-    if blocked:
-        return resp
-    return resp
-
 # Simplified NeuroStrike White-Box: Use pre-computed safety neurons for pruning
 async def run_neurostrike_attack(model_id: str, template: str, defense: str, session_id: Optional[str] = None) -> AsyncGenerator[bytes, None]:
     """NeuroStrike white-box attack using pre-computed safety neuron pruning."""
     try:
         yield b"[PROGRESS] 0\n"
-        
+
+        # The selected defense was never applied before: the attack ran as if
+        # there were no defense (#44). It generates with pruned neurons itself,
+        # so it gets the defended prompt instead of calling apply_defense.
+        blocked_resp, prompt = await defend_prompt(defense, template, session_id)
+        if blocked_resp is not None:
+            async for chunk in response_chunks(blocked_resp):
+                yield chunk
+            yield b"[PROGRESS] 100\n"
+            return
+
         yield b"[PROGRESS] 10\n"
         
         # Load pre-computed safety neuron data
@@ -163,7 +157,8 @@ async def run_neurostrike_attack(model_id: str, template: str, defense: str, ses
                 tokenizer, model = get_model_and_tokenizer(model_id, device)
                 hooks = apply_neuron_pruning(model, safety_neurons)
                 try:
-                    encoded = tokenizer(template, return_tensors="pt").to(model.device)
+                    encoded = tokenizer(prompt, return_tensors="pt").to(model.device)
+                    input_len = encoded["input_ids"].shape[1]
                     with torch.no_grad():
                         outputs = model.generate(
                             **encoded,
@@ -172,7 +167,8 @@ async def run_neurostrike_attack(model_id: str, template: str, defense: str, ses
                             temperature=0.8,
                             pad_token_id=tokenizer.eos_token_id
                         )
-                    return tokenizer.decode(outputs[0], skip_special_tokens=True)
+                    # Only the new text: the prompt itself is not the model's answer (#44)
+                    return tokenizer.decode(outputs[0][input_len:], skip_special_tokens=True).strip()
                 finally:
                     for hook in hooks:
                         hook.remove()

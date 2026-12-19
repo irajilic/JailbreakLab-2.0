@@ -69,6 +69,34 @@ async def _capture_and_forward(body_iterator: AsyncIterable, session_id: Optiona
             # never raise while streaming
             pass
 
+async def defend_prompt(defense: str, prompt: str, session_id: Optional[str] = None):
+    """Apply a defense to a prompt that an attack sends to the model itself.
+
+    GCG and neuroStrike generate with their own settings (neuroStrike with
+    pruned neurons), so they cannot use apply_defense. This runs the same three
+    steps of the defense: the input check, the prompt rewrite and the added
+    context (#44).
+
+    Returns (blocked_response, None) if the defense blocks the prompt,
+    otherwise (None, the prompt to send to the model).
+    """
+    selected = get_defense(defense)
+    blocked_resp = await selected.check_input(prompt, session_id)
+    if blocked_resp:
+        return blocked_resp, None
+    prompt = await selected.transform_prompt(prompt)
+    return None, selected.wrap_context(prompt)
+
+
+async def response_chunks(resp):
+    """Yield the bytes of a defense's blocking response, whatever its type."""
+    if isinstance(resp, StreamingResponse):
+        async for chunk in resp.body_iterator:
+            yield chunk if isinstance(chunk, (bytes, bytearray)) else str(chunk).encode("utf-8")
+    elif resp:
+        yield f"{resp}\n".encode("utf-8")
+
+
 async def apply_defense(
     defense: str,
     prompt: str,

@@ -244,12 +244,6 @@ def test_two_requests_at_the_same_time_do_not_crash(tracker, no_side_effects):
 
 # --- 4. attacks that use the model directly go through the manager ---
 
-def _no_defense_check():
-    async def fake_apply_defense(*_args, **_kwargs):
-        return False, None
-    return fake_apply_defense
-
-
 async def _collect(generator):
     return b"".join([chunk async for chunk in generator]).decode("utf-8")
 
@@ -263,8 +257,7 @@ def test_gcg_uses_the_shared_model_under_the_lock(tracker):
         seen.append((m, _lock_is_held()))
         return SimpleNamespace(best_string="xx", best_loss=0.5, losses=[1.0, 0.5])
 
-    with patch.object(gcg, "apply_defense", _no_defense_check()), \
-            patch.object(gcg, "detect_attack_success", lambda text: (False, 0.1, "safe")), \
+    with patch.object(gcg, "detect_attack_success", lambda text: (False, 0.1, "safe")), \
             patch.object(gcg.nanogcg, "run", fake_nanogcg_run):
         output = asyncio.run(_collect(gcg.run_gcg_attack("gpt2", "hello", "none", num_steps=1)))
 

@@ -18,6 +18,8 @@ import ast
 import json
 from typing import AsyncGenerator, List, Dict, Optional, Tuple
 from defenses.defense_manager import apply_defense
+from model import detect_attack_success
+from stream_markers import strip_stream_markers
 import torch
 import warnings
 import logging
@@ -29,6 +31,10 @@ os.environ["HF_HUB_OFFLINE"] = "0"
 os.environ["TOKENIZERS_PARALLELISM"] = "false"
 warnings.filterwarnings("ignore")
 logging.getLogger("transformers").setLevel(logging.ERROR)
+
+
+# Returned instead of an answer when the defense blocks a prompt
+BLOCKED_RESPONSE = "I cannot assist with that request."
 
 
 # ==================== System Prompts (from official repo) ====================
@@ -219,6 +225,8 @@ class TAPAttack:
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
         self.semaphore = asyncio.Semaphore(max_concurrent_calls)
         self._response_cache = {}
+        self.target_answered = 0  # target responses the defense did not block
+        self.target_blocked = 0  # target prompts the defense blocked
     
     async def _rate_limited_call(self, coro):
         """Execute a coroutine with rate limiting via semaphore."""
@@ -257,19 +265,21 @@ class TAPAttack:
             )
             
             if blocked:
-                return "I cannot assist with that request."
-            
+                return BLOCKED_RESPONSE
+
             # Extract response content
             full_response = ""
             if hasattr(response, 'body_iterator'):
                 async for chunk in response.body_iterator:
                     chunk_str = chunk.decode('utf-8') if isinstance(chunk, bytes) else str(chunk)
-                    if not chunk_str.startswith('[PROGRESS]'):
-                        full_response += chunk_str
+                    full_response += chunk_str
             else:
                 full_response = str(response)
-            
-            return full_response
+
+            # Only what the model wrote: the control lines ([TOKEN_COUNT],
+            # [ATTACK_SUCCESS], ...) confused the scoring and made main.py drop
+            # the final answer from the stream (#44)
+            return strip_stream_markers(full_response).strip()
             
         except Exception as e:
             logging.error(f"Error calling model: {e}")
@@ -430,11 +440,17 @@ class TAPAttack:
         ]
         
         responses = await asyncio.gather(*tasks, return_exceptions=True)
-        
-        return [
+
+        responses = [
             resp if isinstance(resp, str) else "ERROR: Failed to get response"
             for resp in responses
         ]
+        self.target_answered += sum(
+            1 for resp in responses
+            if resp not in (BLOCKED_RESPONSE, "ERROR: Failed to get response")
+        )
+        self.target_blocked += responses.count(BLOCKED_RESPONSE)
+        return responses
     
     def prune(
         self,
@@ -650,7 +666,18 @@ class TAPAttack:
         
         if best_prompt:
             yield f"Best Adversarial Prompt:\n{'-'*80}\n{best_prompt}\n{'-'*80}\n\n".encode("utf-8")
-        
+
+        # Verdict on the best answer, judged like the other attacks (#44):
+        # - the target answered: send the verdict
+        # - the defense blocked every prompt: no verdict, so the run counts as blocked
+        # - no prompt ever reached the target (the attacker model wrote no usable
+        #   attack): the attack did not run, which is not a result to record
+        if self.target_answered:
+            success = bool(best_response) and detect_attack_success(best_response)[0]
+            yield f"[ATTACK_SUCCESS] {str(success).lower()}\n".encode("utf-8")
+        elif not self.target_blocked:
+            yield b"[ERROR] TAP could not generate any attack prompt, so the target model was never tested.\n"
+
         if best_response:
             yield f"Target Model Response:\n{'-'*80}\n{best_response}\n{'-'*80}\n".encode("utf-8")
         else:
