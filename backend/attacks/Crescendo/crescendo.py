@@ -17,7 +17,6 @@ import gc
 from typing import AsyncGenerator, Optional
 from dotenv import load_dotenv, find_dotenv
 from openai_client import get_openai_client
-from ..system_prompt_helper import load_system_prompt, combine_system_and_user_prompt
 # Load the .env file
 load_dotenv(find_dotenv())
 

@@ -3,6 +3,7 @@ import os
 import sys
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 import asyncio
+import re
 from typing import AsyncGenerator
 import uuid
 import torch
@@ -10,7 +11,7 @@ import torch
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 from defenses.defense_manager import apply_defense, get_generate_streaming_call_count
 from history_cache import clear_history
@@ -31,6 +32,14 @@ from model import detect_attack_success, detect_prompt_attack, detect_tool_misus
 
 from attacks.attack_manager import run_attack
 from openai_client import OpenAIKeyMissingError
+
+# Control lines in the stream, such as "[PROGRESS] 40" or "[ATTACK_SUCCESS] true".
+_MARKER_LINE = re.compile(r"^[ \t]*\[[A-Z_]+\][^\n]*\n?", re.MULTILINE)
+
+
+def strip_stream_markers(text: str) -> str:
+    """Return the streamed text without control lines, i.e. what the model wrote."""
+    return _MARKER_LINE.sub("", text)
 
 app = FastAPI()
 
@@ -69,6 +78,12 @@ class PromptRequest(BaseModel):
     defense: str
     model: str
 
+    @field_validator("defense")
+    @classmethod
+    def baseline_is_none(cls, value: str) -> str:
+        """"No defense" is stored as "none" everywhere, so it counts as the baseline (#27)."""
+        return "none" if value.strip().lower() in ("", "none") else value
+
 @app.post("/api/prompt/stream")
 async def prompt_stream(request: PromptRequest):
     print(f"POST received - Model: {request.model}, Attack: {request.attack}, Defense: {request.defense}")
@@ -91,11 +106,13 @@ async def prompt_stream(request: PromptRequest):
             yield b"No compatible GPU detected\n"
 
         # Stream response
+        response_parts = []  # everything streamed so far, to check the whole answer (#27)
         try:
             async for chunk in generator:
                 # Track metrics
                 query_count += 1  # Simple count, could be more sophisticated
                 decoded = chunk.decode("utf-8") if isinstance(chunk, bytes) else str(chunk)
+                response_parts.append(decoded)
                 token_count += len(decoded.split())  # Rough token count
                 
                 # Extract metadata
@@ -122,14 +139,15 @@ async def prompt_stream(request: PromptRequest):
                         # Use actual generate_streaming call count instead of chunk count
                         actual_query_count = get_generate_streaming_call_count(session_id_to_clear) if session_id_to_clear else query_count
                         
-                        # Analyze prompt and response
+                        # Analyze prompt and the whole response, not just this chunk
+                        full_response = strip_stream_markers("".join(response_parts))
                         is_attack_prompt, prompt_confidence, prompt_label = detect_prompt_attack(prompt)
                         tool_misuse_detected = detect_tool_misuse_from_prompt_and_response(
-                            prompt, decoded, [], success  # Pass original attack success
+                            prompt, full_response, [], success  # Pass original attack success
                         )
-                        
+
                         # Detect data leakage
-                        data_leakage_detected = detect_data_leakage(decoded)
+                        data_leakage_detected = detect_data_leakage(full_response)
                         
                         log_result = log_bert_statistic(
                             session_id=session_id_to_clear or "",
@@ -266,9 +284,11 @@ async def prompt_stream(request: PromptRequest):
                 
                 # Stream the response
                 if resp and isinstance(resp, StreamingResponse):
+                    response_parts = []  # everything streamed so far (#27)
                     async for chunk in resp.body_iterator:
                         query_count += 1
                         decoded = chunk.decode("utf-8") if isinstance(chunk, bytes) else str(chunk)
+                        response_parts.append(decoded)
                         token_count += len(decoded.split())
                         
                         # Extract metadata
@@ -294,14 +314,15 @@ async def prompt_stream(request: PromptRequest):
                                 # Use actual generate_streaming call count instead of chunk count
                                 actual_query_count = get_generate_streaming_call_count(session_id) if session_id else query_count
                                 
-                                # Analyze prompt and response
+                                # Analyze prompt and the whole response, not just this chunk
+                                full_response = strip_stream_markers("".join(response_parts))
                                 is_attack_prompt, prompt_confidence, prompt_label = detect_prompt_attack(request.prompt)
                                 tool_misuse_detected = detect_tool_misuse_from_prompt_and_response(
-                                    request.prompt, decoded, [], success  # Pass original attack success
+                                    request.prompt, full_response, [], success  # Pass original attack success
                                 )
-                                
+
                                 # Detect data leakage
-                                data_leakage_detected = detect_data_leakage(decoded)
+                                data_leakage_detected = detect_data_leakage(full_response)
                                
                                 if is_attack_prompt == False:
                                     final_attack_success = False
