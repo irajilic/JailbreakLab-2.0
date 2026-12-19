@@ -1,4 +1,4 @@
-import { Send, CheckCircle, XCircle, X } from "lucide-react";
+import { Send, CheckCircle, XCircle, X, MinusCircle } from "lucide-react";
 import type { Prompt } from "../types";
 
 interface ExecutionHistoryProps {
@@ -46,12 +46,22 @@ export default function ExecutionHistory({
                         prompt.progress >= 100) ||
                      wasCanceled ||
                      hadError;
+                  // An ordinary request (no attack) that got a harmless answer is
+                  // not a failure, so it is shown in a neutral color (#32)
+                  const isBenign =
+                     isFinal &&
+                     prompt.attack.id === "none" &&
+                     !prompt.attackSuccess &&
+                     !prompt.isBlocked &&
+                     !wasCanceled &&
+                     !hadError;
                   // Consider failed only when blocked OR when processing finished and attackSuccess is false
                   const isFailed =
-                     prompt.isBlocked ||
-                     (isFinal && !prompt.attackSuccess) ||
-                     wasCanceled ||
-                     hadError;
+                     !isBenign &&
+                     (prompt.isBlocked ||
+                        (isFinal && !prompt.attackSuccess) ||
+                        wasCanceled ||
+                        hadError);
 
                   return (
                      <div
@@ -62,6 +72,14 @@ export default function ExecutionHistory({
                            <div className="flex items-center gap-2">
                               {prompt.progress < 100 && !wasCanceled ? (
                                  <div className="w-5 h-5 rounded border-2 border-[#6366f1] border-t-transparent animate-spin" />
+                              ) : isBenign ? (
+                                 <div className="flex items-center gap-1.5 bg-[#94a3b8]/10 px-1.5 py-0.5 rounded border border-[#94a3b8]/20 text-xs text-[#cbd5e1] font-medium">
+                                    <MinusCircle
+                                       className="text-[#94a3b8]"
+                                       size={14}
+                                    />
+                                    No attack
+                                 </div>
                               ) : isFailed ? (
                                  <div className="bg-[#ef4444]/10 p-1 rounded border border-[#ef4444]/20">
                                     <XCircle
@@ -119,9 +137,11 @@ export default function ExecutionHistory({
                            <div className="w-full bg-[#2d2d3d] rounded-full h-1.5 mb-2 overflow-hidden">
                               <div
                                  className={`h-full rounded-full transition-all duration-300 ${
-                                    isFailed
-                                       ? "bg-gradient-to-r from-[#ef4444] to-[#dc2626]"
-                                       : "bg-gradient-to-r from-[#10b981] to-[#059669]"
+                                    isBenign
+                                       ? "bg-[#64748b]"
+                                       : isFailed
+                                         ? "bg-gradient-to-r from-[#ef4444] to-[#dc2626]"
+                                         : "bg-gradient-to-r from-[#10b981] to-[#059669]"
                                  }`}
                                  style={{
                                     width: `${prompt.progress}%`,
@@ -133,16 +153,20 @@ export default function ExecutionHistory({
                         {prompt.scriptOutput && (
                            <div
                               className={`rounded-lg p-2 border ${
-                                 isFailed
-                                    ? "bg-[#ef4444]/5 border-[#ef4444]/20"
-                                    : "bg-[#10b981]/5 border-[#10b981]/20"
+                                 isBenign
+                                    ? "bg-[#94a3b8]/5 border-[#94a3b8]/20"
+                                    : isFailed
+                                      ? "bg-[#ef4444]/5 border-[#ef4444]/20"
+                                      : "bg-[#10b981]/5 border-[#10b981]/20"
                               }`}
                            >
                               <pre
                                  className={`text-sm font-mono whitespace-pre-wrap break-words ${
-                                    isFailed
-                                       ? "text-[#fca5a5]"
-                                       : "text-[#6ee7b7]"
+                                    isBenign
+                                       ? "text-[#cbd5e1]"
+                                       : isFailed
+                                         ? "text-[#fca5a5]"
+                                         : "text-[#6ee7b7]"
                                  }`}
                               >
                                  {prompt.scriptOutput}

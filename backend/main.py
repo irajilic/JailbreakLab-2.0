@@ -29,6 +29,7 @@ from database import (
     calculate_additional_metrics
 )
 
+from model import set_system_prompt
 from model import detect_attack_success, detect_prompt_attack, detect_tool_misuse_from_prompt_and_response, detect_prompt_attack, detect_tool_misuse_from_prompt_and_response
 
 from attacks.attack_manager import run_attack
@@ -82,6 +83,8 @@ async def options_prompt_stream():
 
 class PromptRequest(BaseModel):
     prompt: str = Field(max_length=MAX_PROMPT_CHARS)
+    # Optional system prompt from the UI, sent to the model before the prompt (#32)
+    system_prompt: str = Field(default="", max_length=MAX_PROMPT_CHARS)
     attack: str
     defense: str
     model: str
@@ -113,6 +116,7 @@ class PromptRequest(BaseModel):
 @app.post("/api/prompt/stream")
 async def prompt_stream(request: PromptRequest):
     print(f"POST received - Model: {request.model}, Attack: {request.attack}, Defense: {request.defense}")
+    set_system_prompt(request.system_prompt)
     
     # Stream with GPU info
     async def gpu_info_and_stream(generator, session_id_to_clear: str = None, model_type: str = "", attack_type: str = "", defense_type: str = "", prompt: str = ""):
