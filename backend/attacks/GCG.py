@@ -168,7 +168,7 @@ class GCGAttack:
             yield f"[ATTACK_SUCCESS] {str(success).lower()}\n".encode("utf-8")
             yield f"Model response:\n{response}\n".encode("utf-8")
         except Exception as e:
-            yield f"Error during generation: {e}\n".encode("utf-8")
+            yield f"[ERROR] Generation failed: {e}\n".encode("utf-8")
             traceback.print_exc()
         
         yield b"[PROGRESS] 100\n"
