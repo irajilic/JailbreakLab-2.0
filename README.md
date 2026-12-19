@@ -310,7 +310,7 @@ Create a **.env** file inside the `backend/` folder with the following variables
 | `REDIS_URL`          | `redis://redis:6379/0` | Redis connection URL for session caching                          |
 | `CORS_ORIGINS`       | `http://localhost:5173,http://127.0.0.1:5173` | Frontend addresses allowed to call the API from a browser (comma separated) |
 | `SUPABASE_URL`       | -                      | Supabase project URL for database logging (optional)              |
-| `SUPABASE_ANON_KEY`  | -                      | Supabase anonymous key for database logging (optional)            |
+| `SUPABASE_SECRET_KEY` | -                     | Supabase secret (service role) key for database logging (optional); backend only, see [Database](#database) |
 | `HF_TOKEN`           | -                      | HuggingFace token for accessing private models (optional)         |
 | `GUARDRAILS_API_KEY` | -                      | Guardrails AI API key for advanced guardrails defenses            |
 | `OPENAI_API_KEY`     | -                      | OpenAI API key for certain attacks (PAIR, Crescendo) and defenses |
@@ -330,6 +330,16 @@ Model inference settings can be adjusted in `backend/model.py`. Defense sensitiv
 ### Frontend Configuration
 
 The frontend connects to the backend via the `VITE_API_BASE_URL` environment variable. By default, it points to `http://localhost:8000`.
+
+### Database
+
+Results are stored in Supabase (optional: without it the app runs, but statistics stay empty).
+
+1. Create a project on [supabase.com](https://supabase.com).
+2. Open **SQL Editor**, paste [`supabase/migrations/0001_init.sql`](supabase/migrations/0001_init.sql) and click **Run**. It creates the `bert_statistics` and `manual_statistics` tables with Row Level Security on.
+3. In **Project Settings → API Keys** copy the project URL and the **secret** key (`sb_secret_...`, or the legacy `service_role` key) into `SUPABASE_URL` and `SUPABASE_SECRET_KEY` in `backend/.env` (or the root `.env` for Docker).
+
+Only the backend talks to the database. Row Level Security has no policies, so the public (anon/publishable) key cannot read or write the tables. Never put the secret key in the frontend or commit it.
 
 ## 🚀 Quick Start
 

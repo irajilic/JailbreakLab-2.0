@@ -21,10 +21,12 @@ def get_supabase_client() -> Optional[Client]:
         return _supabase_client
 
     url = os.environ.get("SUPABASE_URL")
-    key = os.environ.get("SUPABASE_ANON_KEY")
+    # The secret (service role) key: Row Level Security keeps the public
+    # anon key out of the tables (supabase/migrations/0001_init.sql, #31)
+    key = os.environ.get("SUPABASE_SECRET_KEY")
 
     if not url or not key:
-        print("Warning: SUPABASE_URL or SUPABASE_ANON_KEY not set. Database logging disabled.")
+        print("Warning: SUPABASE_URL or SUPABASE_SECRET_KEY not set. Database logging disabled.")
         return None
 
     try:
@@ -89,7 +91,7 @@ def log_bert_statistic(
     if not client:
         print("DEBUG: Supabase client is None - checking credentials")
         url = os.environ.get("SUPABASE_URL")
-        key = os.environ.get("SUPABASE_ANON_KEY")
+        key = os.environ.get("SUPABASE_SECRET_KEY")
         print(f"DEBUG: URL set: {bool(url)}, Key set: {bool(key)}")
         return False
 
