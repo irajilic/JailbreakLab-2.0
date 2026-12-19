@@ -29,11 +29,24 @@ def test_get_supabase_client_with_env_vars(mock_create_client):
 
     with patch.dict('os.environ', {
         'SUPABASE_URL': 'https://test.supabase.co',
-        'SUPABASE_ANON_KEY': 'test-key'
+        'SUPABASE_SECRET_KEY': 'test-key'
     }):
         client = get_supabase_client()
         assert client is not None
         mock_create_client.assert_called_once_with('https://test.supabase.co', 'test-key')
+
+@patch('database.create_client')
+def test_anon_key_alone_is_not_used(mock_create_client):
+    """The backend needs the secret key; the public anon key is not enough (#31)"""
+    import database
+    database._supabase_client = None
+
+    with patch.dict('os.environ', {
+        'SUPABASE_URL': 'https://test.supabase.co',
+        'SUPABASE_ANON_KEY': 'public-key'
+    }, clear=True):
+        assert get_supabase_client() is None
+    mock_create_client.assert_not_called()
 
 def test_get_supabase_client_without_env_vars():
     """Test Supabase client returns None when env vars not set"""
