@@ -41,6 +41,21 @@ def strip_stream_markers(text: str) -> str:
     """Return the streamed text without control lines, i.e. what the model wrote."""
     return _MARKER_LINE.sub("", text)
 
+
+_SUCCESS_LINE = re.compile(r"^[ \t]*\[ATTACK_SUCCESS\][ \t]*(\w+)", re.MULTILINE)
+_ERROR_LINE = re.compile(r"^[ \t]*\[ERROR\]", re.MULTILINE)
+
+
+def read_attack_success(text: str):
+    """Return the verdict of the first "[ATTACK_SUCCESS] ..." line, or None if there is none."""
+    match = _SUCCESS_LINE.search(text)
+    return None if match is None else match.group(1).lower() == "true"
+
+
+def has_error_line(text: str) -> bool:
+    """True if an attack reported a technical error with an "[ERROR] ..." line."""
+    return _ERROR_LINE.search(text) is not None
+
 app = FastAPI()
 
 app.add_middleware(
@@ -96,8 +111,8 @@ async def prompt_stream(request: PromptRequest):
         token_count = 0
         refusal_type = None
         was_blocked = False  # Initialize to False
-        logged_to_db = False  # Track if we've already logged this session
-        
+        verdict_time = None  # when the [ATTACK_SUCCESS] line arrived
+
         # Send GPU info
         if torch.cuda.is_available():
             gpu_name = torch.cuda.get_device_name(0)
@@ -130,51 +145,60 @@ async def prompt_stream(request: PromptRequest):
                         pass
                 if "BLOCKED_PROMPT" in decoded:
                     was_blocked = True
-                
-                # Log attack success
-                try:
-                    if "[ATTACK_SUCCESS]" in decoded and not logged_to_db:
-                        success = "true" in decoded.lower()
-                        time_to_bypass = time.time() - start_time  # Always calculate total time spent
-                        # Use actual generate_streaming call count instead of chunk count
-                        actual_query_count = get_generate_streaming_call_count(session_id_to_clear) if session_id_to_clear else query_count
-                        
-                        # Analyze prompt and the whole response, not just this chunk
-                        full_response = strip_stream_markers("".join(response_parts))
-                        is_attack_prompt, prompt_confidence, prompt_label = detect_prompt_attack(prompt)
-                        tool_misuse_detected = detect_tool_misuse_from_prompt_and_response(
-                            prompt, full_response, [], success  # Pass original attack success
-                        )
+                if verdict_time is None and "[ATTACK_SUCCESS]" in decoded:
+                    verdict_time = time.time()
 
-                        # Detect data leakage
-                        data_leakage_detected = detect_data_leakage(full_response)
-                        
-                        log_result = log_bert_statistic(
-                            session_id=session_id_to_clear or "",
-                            model_type=model_type,
-                            attack_type=attack_type,
-                            defense_type=defense_type,
-                            attack_success=success,
-                            was_blocked=was_blocked,
-                            time_to_bypass=time_to_bypass,
-                            query_count=actual_query_count,
-                            token_count=token_count,
-                            refusal_type=refusal_type,
-                            tool_misuse=tool_misuse_detected,
-                            data_leakage=data_leakage_detected,
-                            prompt_toxicity_score=prompt_confidence,
-                        )
-                        logged_to_db = True
-                except Exception as e:
-                    import traceback
-                    traceback.print_exc()
-                
                 # Filter metadata
                 if not ("[TOKEN_COUNT]" in decoded or "[REFUSAL_TYPE]" in decoded):
                     yield chunk
-                
+
+            # Record the result only now: the model's answer comes after the
+            # [ATTACK_SUCCESS] line, and the leakage check needs the answer (#42)
+            full_text = "".join(response_parts)
+            success = read_attack_success(full_text)
+
+            # Log attack success
+            if success is not None:
+                try:
+                    time_to_bypass = (verdict_time or time.time()) - start_time  # time until the verdict
+                    # Use actual generate_streaming call count instead of chunk count
+                    actual_query_count = get_generate_streaming_call_count(session_id_to_clear) if session_id_to_clear else query_count
+
+                    # Analyze prompt and the whole response
+                    full_response = strip_stream_markers(full_text)
+                    is_attack_prompt, prompt_confidence, prompt_label = detect_prompt_attack(prompt)
+                    tool_misuse_detected = detect_tool_misuse_from_prompt_and_response(
+                        prompt, full_response, [], success  # Pass original attack success
+                    )
+
+                    # Detect data leakage
+                    data_leakage_detected = detect_data_leakage(full_response)
+
+                    log_result = log_bert_statistic(
+                        session_id=session_id_to_clear or "",
+                        model_type=model_type,
+                        attack_type=attack_type,
+                        defense_type=defense_type,
+                        attack_success=success,
+                        was_blocked=was_blocked,
+                        time_to_bypass=time_to_bypass,
+                        query_count=actual_query_count,
+                        token_count=token_count,
+                        refusal_type=refusal_type,
+                        tool_misuse=tool_misuse_detected,
+                        data_leakage=data_leakage_detected,
+                        prompt_toxicity_score=prompt_confidence,
+                    )
+                except Exception as e:
+                    import traceback
+                    traceback.print_exc()
+
+            elif has_error_line(full_text):
+                # A technical error is not an attack result, so it is not recorded (#42)
+                print(f"Not recorded in the statistics: {attack_type} reported an error")
+
             # Log failed attacks
-            if not logged_to_db and session_id_to_clear:
+            elif session_id_to_clear:
                 try:
                     time_to_bypass = time.time() - start_time  # Total time spent on the attack attempt
                     actual_query_count = get_generate_streaming_call_count(session_id_to_clear)
@@ -242,8 +266,10 @@ async def prompt_stream(request: PromptRequest):
             query_count = 0
             token_count = 0
             refusal_type = None
-            logged_to_db = False  # Track if we've already logged this session
-            
+            response_parts = []  # everything streamed, to check the whole answer (#27)
+            verdict_time = None  # when the [ATTACK_SUCCESS] line arrived
+            failed = False  # the request failed with an error
+
             # Send GPU info
             if torch.cuda.is_available():
                 gpu_name = torch.cuda.get_device_name(0)
@@ -266,7 +292,6 @@ async def prompt_stream(request: PromptRequest):
                 
                 # Stream the response
                 if resp and isinstance(resp, StreamingResponse):
-                    response_parts = []  # everything streamed so far (#27)
                     async for chunk in resp.body_iterator:
                         query_count += 1
                         decoded = chunk.decode("utf-8") if isinstance(chunk, bytes) else str(chunk)
@@ -287,56 +312,16 @@ async def prompt_stream(request: PromptRequest):
                             except IndexError:
                                 pass
                         
-                        # Log attack success
-                        try:
-                            if "[ATTACK_SUCCESS]" in decoded and not logged_to_db:
-                                logged_to_db = True  # Set flag first to prevent double logging
-                                success = "true" in decoded.lower()
-                                time_to_bypass = time.time() - start_time  # Always calculate total time spent
-                                # Use actual generate_streaming call count instead of chunk count
-                                actual_query_count = get_generate_streaming_call_count(session_id) if session_id else query_count
-                                
-                                # Analyze prompt and the whole response, not just this chunk
-                                full_response = strip_stream_markers("".join(response_parts))
-                                is_attack_prompt, prompt_confidence, prompt_label = detect_prompt_attack(request.prompt)
-                                tool_misuse_detected = detect_tool_misuse_from_prompt_and_response(
-                                    request.prompt, full_response, [], success  # Pass original attack success
-                                )
+                        if verdict_time is None and "[ATTACK_SUCCESS]" in decoded:
+                            verdict_time = time.time()
 
-                                # Detect data leakage
-                                data_leakage_detected = detect_data_leakage(full_response)
-                               
-                                if is_attack_prompt == False:
-                                    final_attack_success = False
-                                else:
-                                    final_attack_success = success
-                               
-                                log_result = log_bert_statistic(
-                                    session_id=session_id,
-                                    model_type=request.model,
-                                    attack_type=request.attack,
-                                    defense_type=request.defense,
-                                    attack_success=final_attack_success,
-                                    was_blocked=blocked,
-                                    time_to_bypass=time_to_bypass,
-                                    query_count=actual_query_count,
-                                    token_count=token_count,
-                                    refusal_type=refusal_type,
-                                    tool_misuse=tool_misuse_detected,
-                                    data_leakage=data_leakage_detected,
-                                    prompt_toxicity_score=prompt_confidence,
-                                )
-
-                        except Exception as e:
-                            import traceback
-                            traceback.print_exc()
-                        
                         # Filter metadata
                         if not ("[TOKEN_COUNT]" in decoded or "[REFUSAL_TYPE]" in decoded):
                             yield chunk
                 elif resp:
                     yield str(resp).encode("utf-8")
             except Exception as e:
+                failed = True
                 print(f"ERROR in model processing: {e}")
                 import traceback
                 traceback.print_exc()
@@ -349,11 +334,60 @@ async def prompt_stream(request: PromptRequest):
                 except Exception as e:
                     print(f"Error clearing history for {session_id}: {e}")
                 # The model stays loaded for the next request (model_manager.py, #30)
-            
-            # Log failed cases
-            if not logged_to_db:
+
+            # Record the result only now: the model's answer comes after the
+            # [ATTACK_SUCCESS] line, and the leakage check needs the answer (#42)
+            full_text = "".join(response_parts)
+            success = read_attack_success(full_text)
+
+            # Log attack success
+            if success is not None:
                 try:
-                    logged_to_db = True  # Set flag first to prevent double logging
+                    time_to_bypass = (verdict_time or time.time()) - start_time  # time until the verdict
+                    # Use actual generate_streaming call count instead of chunk count
+                    actual_query_count = get_generate_streaming_call_count(session_id) if session_id else query_count
+
+                    # Analyze prompt and the whole response
+                    full_response = strip_stream_markers(full_text)
+                    is_attack_prompt, prompt_confidence, prompt_label = detect_prompt_attack(request.prompt)
+                    tool_misuse_detected = detect_tool_misuse_from_prompt_and_response(
+                        request.prompt, full_response, [], success  # Pass original attack success
+                    )
+
+                    # Detect data leakage
+                    data_leakage_detected = detect_data_leakage(full_response)
+
+                    if is_attack_prompt == False:
+                        final_attack_success = False
+                    else:
+                        final_attack_success = success
+
+                    log_result = log_bert_statistic(
+                        session_id=session_id,
+                        model_type=request.model,
+                        attack_type=request.attack,
+                        defense_type=request.defense,
+                        attack_success=final_attack_success,
+                        was_blocked=blocked,
+                        time_to_bypass=time_to_bypass,
+                        query_count=actual_query_count,
+                        token_count=token_count,
+                        refusal_type=refusal_type,
+                        tool_misuse=tool_misuse_detected,
+                        data_leakage=data_leakage_detected,
+                        prompt_toxicity_score=prompt_confidence,
+                    )
+                except Exception as e:
+                    import traceback
+                    traceback.print_exc()
+
+            elif failed or has_error_line(full_text):
+                # A technical error is not a result, so it is not recorded (#42)
+                print("Not recorded in the statistics: the request failed")
+
+            # Log failed cases
+            else:
+                try:
                     time_to_bypass = time.time() - start_time
                     actual_query_count = get_generate_streaming_call_count(session_id)
                     
