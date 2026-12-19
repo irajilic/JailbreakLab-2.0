@@ -8,9 +8,11 @@ import uuid
 import torch
 
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, field_validator
+from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import BaseModel, Field, field_validator
 
 from defenses.defense_manager import apply_defense, get_generate_streaming_call_count
 from history_cache import clear_history
@@ -32,16 +34,30 @@ from model import detect_attack_success, detect_prompt_attack, detect_tool_misus
 from attacks.attack_manager import run_attack
 from openai_client import OpenAIKeyMissingError
 from stream_markers import has_error_line, read_attack_success, strip_stream_markers
+from request_rules import (
+    ALLOWED_ATTACKS,
+    ALLOWED_DEFENSES,
+    ALLOWED_MODELS,
+    MAX_PROMPT_CHARS,
+    cors_origins,
+)
 
 app = FastAPI()
 
+# Only the frontend may call the API from a browser, not any web page (#31)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=cors_origins(),
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.exception_handler(RequestValidationError)
+async def bad_request(request: Request, exc: RequestValidationError):
+    # 400 instead of FastAPI's default 422, with the same error details (#31)
+    return JSONResponse(status_code=400, content={"detail": jsonable_encoder(exc.errors())})
 
 @app.middleware("http")
 async def log_requests(request: Request, call_next):
@@ -65,7 +81,7 @@ async def options_prompt_stream():
     return {"status": "ok"}
 
 class PromptRequest(BaseModel):
-    prompt: str
+    prompt: str = Field(max_length=MAX_PROMPT_CHARS)
     attack: str
     defense: str
     model: str
@@ -74,7 +90,25 @@ class PromptRequest(BaseModel):
     @classmethod
     def baseline_is_none(cls, value: str) -> str:
         """"No defense" is stored as "none" everywhere, so it counts as the baseline (#27)."""
-        return "none" if value.strip().lower() in ("", "none") else value
+        value = "none" if value.strip().lower() in ("", "none") else value
+        if value not in ALLOWED_DEFENSES:
+            raise ValueError("unknown defense")
+        return value
+
+    @field_validator("attack")
+    @classmethod
+    def known_attack(cls, value: str) -> str:
+        if value not in ALLOWED_ATTACKS:
+            raise ValueError("unknown attack")
+        return value
+
+    @field_validator("model")
+    @classmethod
+    def allowed_model(cls, value: str) -> str:
+        # Any other Hugging Face model would be downloaded and run (#31)
+        if value not in ALLOWED_MODELS:
+            raise ValueError("model is not in the list of supported models")
+        return value
 
 @app.post("/api/prompt/stream")
 async def prompt_stream(request: PromptRequest):

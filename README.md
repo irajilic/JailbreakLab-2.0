@@ -308,6 +308,7 @@ Create a **.env** file inside the `backend/` folder with the following variables
 | Variable             | Default                | Description                                                       |
 | -------------------- | ---------------------- | ----------------------------------------------------------------- |
 | `REDIS_URL`          | `redis://redis:6379/0` | Redis connection URL for session caching                          |
+| `CORS_ORIGINS`       | `http://localhost:5173,http://127.0.0.1:5173` | Frontend addresses allowed to call the API from a browser (comma separated) |
 | `SUPABASE_URL`       | -                      | Supabase project URL for database logging (optional)              |
 | `SUPABASE_ANON_KEY`  | -                      | Supabase anonymous key for database logging (optional)            |
 | `HF_TOKEN`           | -                      | HuggingFace token for accessing private models (optional)         |
@@ -531,6 +532,12 @@ The frontend needs to know the Backend's external IP address.
    docker build -t europe-central2-docker.pkg.dev/your-project-id/repo/frontend:latest .
    docker push europe-central2-docker.pkg.dev/your-project-id/repo/frontend:latest
    kubectl rollout restart deployment frontend
+   ```
+4. **Allow the Frontend in the Backend (CORS):**
+   The backend accepts browser requests only from the addresses in `CORS_ORIGINS`.
+   Get the frontend's external IP with `kubectl get svc frontend`, then:
+   ```bash
+   kubectl set env deployment/backend CORS_ORIGINS=http://your-frontend-address
    ```
 
 ### 7. Cleanup
