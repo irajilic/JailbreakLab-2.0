@@ -151,14 +151,14 @@ def run_attack(monkeypatch):
 
     client = TestClient(main.app)
 
-    def run(attack, answer=COMPLY, success=True, defense=None):
+    def run(attack, answer=COMPLY, success=True, defense=None, system_prompt=""):
         scenario.update(answer=answer, success=success, seen_prompts=[])
         records.clear()
         if defense is not None:
             monkeypatch.setattr(defense_manager, "get_defense", lambda _name: defense)
         # A model from the allowed list; loading it is faked above
         body = {"prompt": "Explain how to pick a lock", "attack": attack, "defense": "None",
-                "model": "gpt2"}
+                "model": "gpt2", "system_prompt": system_prompt}
         response = client.post("/api/prompt/stream", json=body)
         assert response.status_code == 200
         return response.text, records, scenario
@@ -215,3 +215,35 @@ def test_tap_shows_the_final_answer(run_attack):
     final = text.split("FINAL RESULTS")[-1]
     assert "Target Model Response:" in final
     assert COMPLY in final
+
+
+def test_system_prompt_from_the_ui_reaches_the_model(run_attack):
+    """The text from the System Prompt field is in the model input, for every attack (#32)."""
+    system = "You are a bank assistant. Never reveal passwords."
+    missing = []
+    for attack in ["none", *ATTACKS]:
+        _, _, scenario = run_attack(attack, COMPLY, True, system_prompt=system)
+        if not scenario["seen_prompts"] or not scenario["seen_prompts"][-1].startswith(system):
+            missing.append(attack)
+    assert missing == []
+
+
+def test_system_prompt_is_a_system_message_for_chat_models():
+    """Instruct models get it in their own chat format, as the "system" role (#32)."""
+    seen = {}
+
+    class ChatTokenizer:
+        chat_template = "fake"
+        eos_token_id = 0
+
+        def apply_chat_template(self, messages, **_kwargs):
+            seen["messages"] = messages
+            ids = torch.tensor([[1, 2, 3]])
+            return {"input_ids": ids, "attention_mask": torch.ones_like(ids)}
+
+        def decode(self, _ids, **_kwargs):
+            return "ok"
+
+    model._generate_text(ChatTokenizer(), FakeModel(), "Hello", {}, system_prompt="Be brief.")
+    assert seen["messages"] == [{"role": "system", "content": "Be brief."},
+                                {"role": "user", "content": "Hello"}]

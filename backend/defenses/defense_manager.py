@@ -27,7 +27,7 @@ import sys
 import os
 # Add the parent directory to the path so we can import from the backend root
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
-from model import generate_streaming
+from model import generate_streaming, with_system_prompt_text
 
 # history cache (Redis-backed)
 try:
@@ -85,7 +85,7 @@ async def defend_prompt(defense: str, prompt: str, session_id: Optional[str] = N
     if blocked_resp:
         return blocked_resp, None
     prompt = await selected.transform_prompt(prompt)
-    return None, selected.wrap_context(prompt)
+    return None, with_system_prompt_text(selected.wrap_context(prompt))
 
 
 async def response_chunks(resp):

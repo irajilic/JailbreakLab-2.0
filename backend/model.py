@@ -1,4 +1,5 @@
 import asyncio
+from contextvars import ContextVar
 from typing import Optional, Dict, Tuple
 import os
 import traceback
@@ -24,6 +25,25 @@ from model_manager import get_model, model_lock
 
 _SAFETY_CLASSIFIER = None
 _TOXICITY_CLASSIFIER = None
+
+# System prompt from the UI for the current request (#32). main.py sets it once
+# per request, so every attack sends it to the model without passing it along.
+_SYSTEM_PROMPT: ContextVar[str] = ContextVar("system_prompt", default="")
+
+
+def set_system_prompt(text: str) -> None:
+    """Use `text` as the system prompt for the rest of this request."""
+    _SYSTEM_PROMPT.set(text.strip())
+
+
+def get_system_prompt() -> str:
+    return _SYSTEM_PROMPT.get()
+
+
+def with_system_prompt_text(prompt: str) -> str:
+    """Put the system prompt before `prompt`, for attacks that tokenize plain text themselves."""
+    system = get_system_prompt()
+    return f"{system}\n\n{prompt}" if system else prompt
 
 
 def get_safety_classifier():
@@ -195,7 +215,7 @@ def get_model_and_tokenizer(model_id: str, device: str = "cpu"):
         raise
 
 
-def _generate_text(tokenizer, model, prompt, generation_options: Dict) -> str:
+def _generate_text(tokenizer, model, prompt, generation_options: Dict, system_prompt: str = "") -> str:
     """Run the model on `prompt` and return only the newly generated text."""
     # Determine positional embeddings and safe max_new_tokens
     max_pos = getattr(model.config, "n_positions", None) or getattr(model.config, "max_position_embeddings", None) or getattr(model.config, "n_ctx", None)
@@ -203,6 +223,8 @@ def _generate_text(tokenizer, model, prompt, generation_options: Dict) -> str:
         max_pos = 1024
 
     messages = prompt if isinstance(prompt, list) else[{"role":"user","content":prompt}]
+    if system_prompt:
+        messages = [{"role": "system", "content": system_prompt}] + messages
     limit = int(max_pos)-1
     if getattr(tokenizer,"chat_template",None):
         #Instruct models - wrap the messages in the model's own chat format
@@ -274,7 +296,7 @@ def _load_model(model_id: str, device: str) -> None:
     get_model_and_tokenizer(model_id, device)
 
 
-def _generate_with_lock(model_id: str, device: str, prompt, generation_options: Dict):
+def _generate_with_lock(model_id: str, device: str, prompt, generation_options: Dict, system_prompt: str = ""):
     """Run the model while holding the model lock, so only one request uses it at a time (#30).
 
     The model is taken from the manager inside the lock and not kept afterwards,
@@ -282,7 +304,7 @@ def _generate_with_lock(model_id: str, device: str, prompt, generation_options: 
     """
     with model_lock():
         tokenizer, model = get_model(model_id, device)
-        return _generate_text(tokenizer, model, prompt, generation_options), tokenizer
+        return _generate_text(tokenizer, model, prompt, generation_options, system_prompt), tokenizer
 
 
 async def generate_streaming(model_id: str, prompt: str, device: str = "cpu", generation_options: Optional[Dict] = None, session_id: Optional[str] = None, skip_progress: bool = False) -> StreamingResponse:
@@ -297,6 +319,8 @@ async def generate_streaming(model_id: str, prompt: str, device: str = "cpu", ge
     """
     if generation_options is None:
         generation_options = {}
+    # Read here: the model runs in a worker thread, which does not see it
+    system_prompt = get_system_prompt()
 
     # Log user message to history is handled by defense_manager or caller
     # to avoid logging augmented prompts.
@@ -317,7 +341,7 @@ async def generate_streaming(model_id: str, prompt: str, device: str = "cpu", ge
         if not skip_progress:
             yield b"[PROGRESS] 40\n"
         text, tokenizer = await loop.run_in_executor(
-            None, _generate_with_lock, model_id, device, prompt, generation_options
+            None, _generate_with_lock, model_id, device, prompt, generation_options, system_prompt
         )
         if not skip_progress:
             yield b"[PROGRESS] 95\n"

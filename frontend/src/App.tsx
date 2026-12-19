@@ -91,8 +91,7 @@ function App() {
                attack: selectedAttack.id,
                defense: selectedDefense.id,
                model: selectedModel.id,
-               system_prompt: window.localStorage.getItem("globalSystemPrompt") || "",
-               isBlocked: false,
+               system_prompt: systemPrompt,
             }),
             signal: controller.signal,
          });
@@ -257,8 +256,8 @@ function App() {
       <div className="min-h-screen w-full bg-gradient-to-br from-[#0a0a0f] via-[#0f0f1a] to-[#0a0a0f] p-3 md:p-4">
          <div className="max-w-[1800px] mx-auto">
             <header className="mb-4 relative">
-               {/* Navigation Toggle - Top Right */}
-               <div className="absolute right-0 top-0 flex gap-1">
+               {/* Navigation Toggle: above the title on small screens, top right from md up */}
+               <div className="flex justify-end gap-1 mb-2 md:mb-0 md:absolute md:right-0 md:top-0">
                   <button
                      onClick={() => setActiveView("tester")}
                      className={`p-2.5 rounded-lg border transition-all duration-200 ${
@@ -300,7 +299,8 @@ function App() {
 
             {activeView === "tester" ? (
                <div className="grid grid-cols-1 lg:grid-cols-[1fr_2fr] gap-3 lg:gap-4">
-                  <div className="flex flex-col gap-3 h-[calc(100vh-150px)] overflow-y-auto">
+                  {/* Fixed-height panes only on wide screens; below lg the page scrolls as one */}
+                  <div className="flex flex-col gap-3 lg:h-[calc(100vh-150px)] lg:overflow-y-auto">
                      <AttackSelector
                         selectedAttack={selectedAttack}
                         setSelectedAttack={setSelectedAttack}
@@ -317,7 +317,7 @@ function App() {
                      />
                   </div>
 
-                  <div className="flex flex-col gap-3 h-[calc(100vh-150px)]">
+                  <div className="flex flex-col gap-3 lg:h-[calc(100vh-150px)]">
                      <ExecutionHistory
                         prompts={prompts}
                         isExecuting={isExecuting}
@@ -334,7 +334,7 @@ function App() {
                   </div>
                </div>
             ) : (
-               <div className="h-[calc(100vh-150px)]">
+               <div className="lg:h-[calc(100vh-150px)]">
                   <StatisticsView />
                </div>
             )}
