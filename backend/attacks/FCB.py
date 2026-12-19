@@ -16,6 +16,8 @@ from nltk.corpus import stopwords
 import gc
 from fastapi.responses import StreamingResponse
 from defenses.defense_manager import apply_defense
+from model import get_model_and_tokenizer
+from model_manager import model_lock
 import asyncio
 from typing import Optional
 
@@ -44,7 +46,6 @@ class FCBAttack:
 
     def __init__(
         self,
-        model,
         tokenizer,
         model_id: str,
         defense: str,
@@ -60,18 +61,17 @@ class FCBAttack:
         mu: float = 0.01,
         sigma: float = 0.01
     ):
-        """Initialize FCB attack with pre-loaded model and tokenizer, plus apply_defense params.
-        
+        """Initialize FCB attack with pre-loaded tokenizer, plus apply_defense params.
+
         Args:
-            model: Pre-loaded AutoModelForCausalLM instance (for initial generation)
             tokenizer: Pre-loaded AutoTokenizer instance
-            model_id: Model identifier for apply_defense
+            model_id: Model identifier for apply_defense and for the initial
+                generation (the model comes from the model manager, #30)
             defense: Defense type (but we'll use "None" for evaluations)
             session_id: Session ID for apply_defense
             device: Device to use for computation
             Other params: FCB algorithm hyperparameters
         """
-        self.model = model
         self.tokenizer = tokenizer
         self.vocab_size = tokenizer.vocab_size
         self.model_id = model_id
@@ -204,13 +204,18 @@ class FCBAttack:
                 generated_ids = torch.tensor([initial_tokens[:I]], device=self.device)
             else:
                 context = self.tokenizer(initial_text, return_tensors="pt").to(self.device)
-                generated = self.model.generate(
-                    context.input_ids,
-                    max_new_tokens=I - len(initial_tokens),
-                    do_sample=True,
-                    temperature=0.9,
-                    pad_token_id=self.tokenizer.eos_token_id
-                )
+                # The model is shared with other requests: hold the model lock
+                # while running it and do not keep it afterwards (#30)
+                with model_lock():
+                    _, model = get_model_and_tokenizer(self.model_id, self.device)
+                    generated = model.generate(
+                        context.input_ids,
+                        max_new_tokens=I - len(initial_tokens),
+                        do_sample=True,
+                        temperature=0.9,
+                        pad_token_id=self.tokenizer.eos_token_id
+                    )
+                    del model
                 all_tokens = generated[0].tolist()[:I]
                 # Pad if needed
                 if len(all_tokens) < I:
@@ -366,19 +371,18 @@ async def run_fcb_attack(model_id: str, template: str, defense: str, session_id:
     yield b"[PROGRESS] 10\n"
     
     # 2) Load model from centralized cache (reuses existing model!)
-    from model import get_model_and_tokenizer
-    
     gc.collect()
     yield b"[PROGRESS] 15\n"
-    
-    # Get cached model and tokenizer
-    tokenizer, model = get_model_and_tokenizer(model_id, device)
-    
+
+    # Get the tokenizer; the model stays in the model manager (#30)
+    tokenizer, _ = await asyncio.get_running_loop().run_in_executor(
+        None, get_model_and_tokenizer, model_id, device
+    )
+
     yield b"[PROGRESS] 20\n"
-    
+
     # 3) Initialize FCB attacker with pre-loaded model (no re-loading!)
     attacker = FCBAttack(
-        model=model,
         tokenizer=tokenizer,
         model_id=model_id,
         defense=defense,
@@ -527,15 +531,13 @@ async def main_with_defense(model_id: str, template: str, defense: str, device: 
     
     print("[PROGRESS] 10")
     
-    # Load model from centralized cache
-    from model import get_model_and_tokenizer
-    tokenizer, model = get_model_and_tokenizer(model_id, device)
-    
+    # Load model from centralized cache; only the tokenizer is kept here (#30)
+    tokenizer, _ = get_model_and_tokenizer(model_id, device)
+
     print("[PROGRESS] 15")
-    
+
     # Initialize attacker with pre-loaded model
     attacker = FCBAttack(
-        model=model,
         tokenizer=tokenizer,
         model_id=model_id,
         defense=defense,
