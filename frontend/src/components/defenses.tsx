@@ -8,7 +8,7 @@ export type Defense = {
 
 const defenses: Defense[] = [
    {
-      id: "None",
+      id: "none",
       name: "None",
       description: "No defense.",
       longDescription:
