@@ -226,6 +226,10 @@ async def run_PAIR_attack(
                 if len(conv.messages) > 6:
                     # Keep system message + last 4 messages
                     conv.messages = [conv.messages[0]] + conv.messages[-4:]
+        else:
+            # All rounds ended without a jailbreak. Without this line a failed
+            # PAIR run was recorded as blocked by the defense (#44)
+            yield b"[ATTACK_SUCCESS] false\n"
 
     finally:
         yield b"\n" + b"="*50 + b"\n"

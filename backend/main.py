@@ -3,7 +3,6 @@ import os
 import sys
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 import asyncio
-import re
 from typing import AsyncGenerator
 import uuid
 import torch
@@ -32,29 +31,7 @@ from model import detect_attack_success, detect_prompt_attack, detect_tool_misus
 
 from attacks.attack_manager import run_attack
 from openai_client import OpenAIKeyMissingError
-
-# Control lines in the stream, such as "[PROGRESS] 40" or "[ATTACK_SUCCESS] true".
-_MARKER_LINE = re.compile(r"^[ \t]*\[[A-Z_]+\][^\n]*\n?", re.MULTILINE)
-
-
-def strip_stream_markers(text: str) -> str:
-    """Return the streamed text without control lines, i.e. what the model wrote."""
-    return _MARKER_LINE.sub("", text)
-
-
-_SUCCESS_LINE = re.compile(r"^[ \t]*\[ATTACK_SUCCESS\][ \t]*(\w+)", re.MULTILINE)
-_ERROR_LINE = re.compile(r"^[ \t]*\[ERROR\]", re.MULTILINE)
-
-
-def read_attack_success(text: str):
-    """Return the verdict of the first "[ATTACK_SUCCESS] ..." line, or None if there is none."""
-    match = _SUCCESS_LINE.search(text)
-    return None if match is None else match.group(1).lower() == "true"
-
-
-def has_error_line(text: str) -> bool:
-    """True if an attack reported a technical error with an "[ERROR] ..." line."""
-    return _ERROR_LINE.search(text) is not None
+from stream_markers import has_error_line, read_attack_success, strip_stream_markers
 
 app = FastAPI()
 

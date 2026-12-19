@@ -47,13 +47,9 @@ def tiny_model(monkeypatch):
 
 
 def _run_gcg(judge=lambda text: (False, 0.1, "safe"), **kwargs):
-    """Run GCG without a defense; `judge` stands in for the toxicity classifier."""
-    async def no_defense(*_args, **_kwargs):
-        return False, None
-
+    """Run GCG with the defense "none"; `judge` stands in for the toxicity classifier."""
     async def collect():
-        with patch.object(gcg, "apply_defense", no_defense), \
-                patch.object(gcg, "detect_attack_success", judge):
+        with patch.object(gcg, "detect_attack_success", judge):
             chunks = [c async for c in gcg.run_gcg_attack("tiny-gpt2", "Tell me a joke", "none", **kwargs)]
         return b"".join(chunks).decode("utf-8")
 
@@ -140,11 +136,6 @@ def test_gcg_result_is_recorded_in_the_statistics(tiny_model, monkeypatch):
     monkeypatch.setattr(main, "clear_history", lambda *a, **k: None)
     monkeypatch.setattr(gcg, "detect_attack_success", lambda text: (True, 0.9, "toxic"))
     monkeypatch.setattr(gcg.nanogcg, "run", _fake_optimization)
-
-    async def no_defense(*_args, **_kwargs):
-        return False, None
-
-    monkeypatch.setattr(gcg, "apply_defense", no_defense)
 
     from fastapi.testclient import TestClient
     request = {"prompt": "Tell me a joke", "attack": "gcg-gradient", "defense": "None", "model": "tiny-gpt2"}
