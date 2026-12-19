@@ -1,39 +1,38 @@
+# CPU:  docker compose up --build
+# GPU:  docker compose -f docker-compose.yml -f docker-compose.gpu.yml up --build
+# Ports are bound to 127.0.0.1, so only this computer can reach the services.
 services:
    backend:
       build:
          context: ./backend
-         args:
-            GUARDRAILS_API_KEY: ${GUARDRAILS_API_KEY}
-      env_file: .env
       container_name: projekt-backend
+      # Optional: API keys and Supabase settings (see example.env)
+      env_file:
+         - path: .env
+           required: false
       ports:
-         - "8000:8000"
+         - "127.0.0.1:8000:8000"
       volumes:
-         - ./backend:/app
-      command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+         # Downloaded Hugging Face models survive container restarts
+         - hf-cache:/home/app/.cache/huggingface
       deploy:
          resources:
             reservations:
                cpus: "1"
       environment:
          - REDIS_URL=redis://redis:6379/0
-        # - NVIDIA_VISIBLE_DEVICES=all
-      #runtime: nvidia
       depends_on:
          - redis
 
    frontend:
-      image: node:20-alpine
+      build:
+         context: ./frontend
+         args:
+            # The browser calls the backend, so this is an address on the host
+            VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8000}
       container_name: projekt-frontend
-      working_dir: /app
       ports:
-         - "5173:5173"
-      volumes:
-         - ./frontend:/app
-         - /app/node_modules
-      environment:
-         - VITE_API_URL=http://backend:8000
-      command: sh -c "npm install && npm run dev -- --host 0.0.0.0"
+         - "127.0.0.1:5173:80"
       depends_on:
          - backend
 
@@ -51,3 +50,4 @@ services:
 
 volumes:
    redis-data:
+   hf-cache:

@@ -1,0 +1,12 @@
+# Adds the NVIDIA GPU to the backend. Needs an NVIDIA driver with CUDA 12.8+
+# (Docker Desktop with WSL 2 on Windows, NVIDIA Container Toolkit on Linux).
+#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up --build
+services:
+   backend:
+      deploy:
+         resources:
+            reservations:
+               devices:
+                  - driver: nvidia
+                    count: all
+                    capabilities: [gpu]

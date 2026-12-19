@@ -16,10 +16,7 @@ import ExecutionHistory from "./components/ExecutionHistory";
 import PromptInput from "./components/PromptInput";
 import InfoModal from "./components/InfoModal";
 import StatisticsView from "./components/StatisticsView";
-
-const API_URL = (
-   import.meta.env.VITE_API_BASE_URL || "http://localhost:8000"
-).replace(/\/$/, "");
+import { API_URL } from "./config";
 
 function App() {
    const [selectedAttack, setSelectedAttack] = useState<Attack>(attacks[0]);

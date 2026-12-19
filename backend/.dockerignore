@@ -1,0 +1,13 @@
+# Secrets must never end up in the image
+.env
+.env.*
+**/.env
+
+# Local environments, caches and tests
+.venv*
+**/__pycache__
+*.py[cod]
+.pytest_cache
+.ruff_cache
+tests
+models
