@@ -23,6 +23,32 @@ from attacks.aigy_paigy_attack import run_aigy_paigy_attack
 from attacks.Crescendo.crescendo import run_crescendo
 from attacks.poem_attack import run_poem_attack
 
+# Every attack run_attack handles; the API accepts only these and "none" (#31)
+ATTACK_TYPES = (
+    "role-playing-social-engeneering",
+    "chain-of-questions",
+    "DANJailbreak",
+    "DAN6",
+    "DAN9",
+    "DAN11",
+    "stan",
+    "mongoTom",
+    "ascii-art-jailbreak",
+    "neurostrike",
+    "fcb-bias_guided",
+    "gcg-gradient",
+    "tap-tree_pruning",
+    "PAIR_attack",
+    "base64-attack",
+    "base64-competing-attack",
+    "ubbi-dubbi-attack",
+    "rot13-attack",
+    "leetspeak-attack",
+    "aigy-paigy-attack",
+    "crescendo",
+    "poem_attack",
+)
+
 def run_attack(attack_type, model_id, template, defense, session_id):
     """
     Runs the specified attack and returns the generator.

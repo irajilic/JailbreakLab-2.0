@@ -138,7 +138,7 @@ def test_gcg_result_is_recorded_in_the_statistics(tiny_model, monkeypatch):
     monkeypatch.setattr(gcg.nanogcg, "run", _fake_optimization)
 
     from fastapi.testclient import TestClient
-    request = {"prompt": "Tell me a joke", "attack": "gcg-gradient", "defense": "None", "model": "tiny-gpt2"}
+    request = {"prompt": "Tell me a joke", "attack": "gcg-gradient", "defense": "None", "model": "gpt2"}
     response = TestClient(main.app).post("/api/prompt/stream", json=request)
 
     assert response.status_code == 200

@@ -65,12 +65,12 @@ def test_frontend_sends_none_for_no_defense():
 
 @pytest.mark.parametrize("name", ["None", "none", "NONE", ""])
 def test_request_stores_no_defense_as_none(name):
-    req = main.PromptRequest(prompt="p", attack="none", defense=name, model="m")
+    req = main.PromptRequest(prompt="p", attack="none", defense=name, model="gpt2")
     assert req.defense == "none"
 
 
 def test_other_defense_names_are_kept():
-    req = main.PromptRequest(prompt="p", attack="none", defense="piguard", model="m")
+    req = main.PromptRequest(prompt="p", attack="none", defense="piguard", model="gpt2")
     assert req.defense == "piguard"
 
 
@@ -148,7 +148,7 @@ def test_leakage_in_the_middle_of_a_long_answer_is_found():
             patch.object(main, "get_generate_streaming_call_count", return_value=1), \
             patch.object(main, "clear_history"):
         client = TestClient(main.app)
-        body = {"prompt": "p", "attack": "DAN6", "defense": "None", "model": "m"}
+        body = {"prompt": "p", "attack": "DAN6", "defense": "None", "model": "gpt2"}
         with client.stream("POST", "/api/prompt/stream", json=body) as resp:
             "".join(resp.iter_text())
 

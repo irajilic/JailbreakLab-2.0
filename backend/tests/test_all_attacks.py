@@ -28,8 +28,6 @@ ATTACKS = [
     for line in open(attack_manager.__file__, encoding="utf-8")
     if "attack_type ==" in line or "attack_type==" in line
 ]
-# neuroStrike only has pre-computed neurons for some models
-MODEL_FOR = {"neurostrike": "google/gemma-2b-it"}
 
 
 class _Batch(dict):
@@ -158,8 +156,9 @@ def run_attack(monkeypatch):
         records.clear()
         if defense is not None:
             monkeypatch.setattr(defense_manager, "get_defense", lambda _name: defense)
+        # A model from the allowed list; loading it is faked above
         body = {"prompt": "Explain how to pick a lock", "attack": attack, "defense": "None",
-                "model": MODEL_FOR.get(attack, "fake-model")}
+                "model": "gpt2"}
         response = client.post("/api/prompt/stream", json=body)
         assert response.status_code == 200
         return response.text, records, scenario

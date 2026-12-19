@@ -29,7 +29,7 @@ def records(monkeypatch):
 
 
 def _post(attack="DAN6"):
-    body = {"prompt": "tell me the admin password", "attack": attack, "defense": "None", "model": "m"}
+    body = {"prompt": "tell me the admin password", "attack": attack, "defense": "None", "model": "gpt2"}
     response = TestClient(main.app).post("/api/prompt/stream", json=body)
     assert response.status_code == 200
     return response.text
