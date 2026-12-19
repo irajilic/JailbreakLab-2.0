@@ -1,25 +1,26 @@
-# Use official PyTorch image with CPU support
-FROM pytorch/pytorch:2.9.0-cuda12.8-cudnn9-runtime
+# Python 3.12, the version the lock file is made for
+FROM python:3.12-slim
 
-# Set working directory
+# Same uv version as CI
+COPY --from=ghcr.io/astral-sh/uv:0.14.0 /uv /usr/local/bin/uv
+
 WORKDIR /app
 
-# Copy only requirements first (to leverage Docker cache)
-COPY requirements.txt .
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
 
-# Install Python dependencies (excluding torch, already in base image)
-RUN pip install --no-cache-dir -r requirements.txt
+# Copy only the lock file first (to leverage Docker cache)
+COPY requirements.lock .
 
-# Accept the token as build arg
-ARG GUARDRAILS_API_KEY
+# Same packages as CI. The lock pins the CUDA 13 packages torch gets from
+# PyPI; take the CUDA 12.8 build of the same torch instead (RTX 50 cards need
+# 12.8+, and it works with older drivers than CUDA 13). It also runs on CPU.
+# The Guardrails validator is a normal package, so the build needs no API key.
+RUN grep -vE '^(nvidia-|cuda-|triton)' requirements.lock > /tmp/requirements.lock \
+    && uv pip install --system --no-cache -r /tmp/requirements.lock --torch-backend cu128 \
+    && rm /tmp/requirements.lock
 
-
-# Set it as env var
-ENV GUARDRAILS_API_KEY=${GUARDRAILS_API_KEY}
-
-RUN pip install --no-cache-dir guardrails-ai-detect-jailbreak
-
-# Download only the stopwords corpus at build time
+# NLTK data used by the attacks and defenses
 RUN python -m nltk.downloader -d /usr/share/nltk_data \
     stopwords \
     wordnet \
@@ -29,16 +30,21 @@ RUN python -m nltk.downloader -d /usr/share/nltk_data \
     averaged_perceptron_tagger_eng \
     omw-1.4
 
-# Make sure nltk can find the corpus
-ENV NLTK_DATA=/usr/share/nltk_data
+# Run as a normal user, not root
+RUN useradd --create-home --uid 1000 app \
+    && mkdir -p /home/app/.cache/huggingface \
+    && chown -R app:app /app /home/app
 
-ENV PYTHONPATH=/app
+ENV NLTK_DATA=/usr/share/nltk_data \
+    PYTHONPATH=/app \
+    HF_HOME=/home/app/.cache/huggingface
 
-# Copy the rest of the backend code
-COPY . .
+# Copy the rest of the backend code (.dockerignore keeps .env out of the image)
+COPY --chown=app:app . .
 
-# Expose FastAPI port
+USER app
+
 EXPOSE 8000
 
-# Start the server
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+# 0.0.0.0 inside the container; docker-compose.yml publishes it on 127.0.0.1 only
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]

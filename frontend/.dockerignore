@@ -1,0 +1,7 @@
+# Secrets and local settings must never end up in the image
+.env
+.env.*
+
+# Installed and built in the image itself
+node_modules
+dist

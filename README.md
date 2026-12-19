@@ -287,17 +287,19 @@ To ensure that the attack statistics accurately reflect the model's vulnerabilit
 
 You need to configure environment variables in three places:
 
-1. **Root Directory**: A `.env` file for Docker Compose build arguments.
-2. **Backend**: A `.env` file in `backend/` for runtime configuration.
-3. **Frontend**: A `.env` file in `frontend/` for API connection.
+1. **Root Directory**: A `.env` file used by Docker Compose (optional).
+2. **Backend**: A `.env` file in `backend/` for runtime configuration when running locally.
+3. **Frontend**: A `.env` file in `frontend/` for API connection when running locally.
 
-#### Root Environment Variables (Required for Build)
+#### Root Environment Variables (Docker Compose, Optional)
 
-Create a **.env** file in the root directory:
+Copy `example.env` to `.env` in the root directory. Docker Compose passes the
+backend variables below to the backend container at runtime; they are never
+copied into the image. The build itself needs no API key.
 
-| Variable             | Description                                            |
-| -------------------- | ------------------------------------------------------ |
-| `GUARDRAILS_API_KEY` | Required to install Guardrails validators during build |
+| Variable            | Default                 | Description                                                            |
+| ------------------- | ----------------------- | ---------------------------------------------------------------------- |
+| `VITE_API_BASE_URL` | `http://localhost:8000` | Backend address the browser uses; built into the frontend image         |
 
 #### Backend Environment Variables
 
@@ -338,58 +340,38 @@ The frontend connects to the backend via the `VITE_API_BASE_URL` environment var
 
 ### Running with Docker Compose
 
-1. **Configure Environment:**
-   Create a `.env` file in the root directory (where `docker-compose.yml` is located). This is required because the Backend build process needs `GUARDRAILS_API_KEY`.
-
-   ```bash
-   # Create .env file
-   echo "GUARDRAILS_API_KEY=your_actual_api_key" > .env
-   ```
+1. **Configure Environment (optional):**
+   Attacks and defenses that use OpenAI, and database logging, need keys.
+   Copy `example.env` to `.env` in the root directory (where `docker-compose.yml` is located) and fill in the keys you have. Without it the app still starts.
 
 2. **Start Services:**
 
    ```bash
-   # Clone the repository
-   git clone https://github.com/karloks2005/JailbreakLab.git
-   cd JailbreakLab
+   git clone https://github.com/irajilic/JailbreakLab-2.0.git
+   cd JailbreakLab-2.0
 
-   # (Ensure .env is created as above)
+   # Start all services (CPU)
+   docker compose up --build
 
-   # Start all services
-   docker-compose up --build
-
-   # Access the application
+   # Access the application (only from this computer)
    # Frontend: http://localhost:5173
    # Backend API: http://localhost:8000
    ```
 
+   Downloaded models are kept in the `hf-cache` Docker volume, so they are
+   downloaded only once.
+
 ### GPU vs CPU Execution
 
-The project is configured for GPU execution by default.
+`docker compose up` runs on the CPU. To use an NVIDIA GPU, add the GPU file:
 
-**For GPU (Recommended):**
+```bash
+docker compose -f docker-compose.yml -f docker-compose.gpu.yml up --build
+```
 
-1. Ensure [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html) is installed.
-2. The `docker-compose.yml` is already set to use `runtime: nvidia`.
-
-**For CPU Only:**
-If you do not have a GPU, you must edit `docker-compose.yml` before running:
-
-1. Comment out or remove the GPU configuration:
-
-   ```yaml
-   # environment:
-   #    - NVIDIA_VISIBLE_DEVICES=all
-   # runtime: nvidia
-   ```
-
-2. (Optional) Remove the CPU limit for better performance:
-   ```yaml
-   # deploy:
-   #    resources:
-   #       reservations:
-   #          cpus: "1"
-   ```
+This needs an NVIDIA driver with CUDA 12.8 or newer (required by RTX 50 series cards).
+On Windows use Docker Desktop with the WSL 2 backend; on Linux install the
+[NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html).
 
 ### Running Locally (Development)
 
@@ -494,21 +476,20 @@ kubectl apply -f https://raw.githubusercontent.com/GoogleCloudPlatform/container
 
 Images must be pushed to a container registry (e.g., Google Artifact Registry) accessible by your cluster.
 
-> **Important:** The Backend Dockerfile requires `GUARDRAILS_API_KEY` as a build argument to install the necessary validators.
+> **Important:** The frontend image contains the backend address. Build it with the address of your backend service.
 
 ```bash
 # Configure Docker auth for GCloud
 gcloud auth configure-docker europe-central2-docker.pkg.dev
 
-# Build & Push Backend
+# Build & Push Backend (no API keys at build time; pass them to the pod at runtime)
 cd backend
-# Replace your_key_here with your actual Guardrails API key
-docker build --build-arg GUARDRAILS_API_KEY=your_key_here -t europe-central2-docker.pkg.dev/your-project-id/repo/backend:latest .
+docker build -t europe-central2-docker.pkg.dev/your-project-id/repo/backend:latest .
 docker push europe-central2-docker.pkg.dev/your-project-id/repo/backend:latest
 
 # Build & Push Frontend
 cd ../frontend
-docker build -t europe-central2-docker.pkg.dev/your-project-id/repo/frontend:latest .
+docker build --build-arg VITE_API_BASE_URL=http://your-backend-address:8000 -t europe-central2-docker.pkg.dev/your-project-id/repo/frontend:latest .
 docker push europe-central2-docker.pkg.dev/your-project-id/repo/frontend:latest
 ```
 
