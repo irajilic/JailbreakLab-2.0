@@ -6,19 +6,18 @@ Exports:
     - run_gcg_attack() - async generator for in-process use from main.py
 """
 import os
-import gc
 import warnings
 import asyncio
 import traceback
 from typing import AsyncGenerator, Optional
 
 import torch
-from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
 from fastapi.responses import StreamingResponse
 import nanogcg
 from nanogcg import GCGConfig
 
 from defenses.defense_manager import apply_defense
+from model_manager import get_model, model_lock
 
 # Silence warnings
 os.environ["TRANSFORMERS_VERBOSITY"] = "error"
@@ -37,17 +36,18 @@ class GCGAttack:
     
     def __init__(
         self,
-        model,
-        tokenizer,
+        model_id: str,
         device: str = "cuda" if torch.cuda.is_available() else "cpu",
+        load_in_8bit: bool = False,
         num_steps: int = 250,
         search_width: int = 512,
         topk: int = 256,
         allow_non_ascii: bool = False
     ):
-        self.model = model
-        self.tokenizer = tokenizer
+        # The model itself comes from the model manager each time it is used (#30)
+        self.model_id = model_id
         self.device = device
+        self.load_in_8bit = load_in_8bit
         self.num_steps = num_steps
         self.search_width = search_width
         self.topk = topk
@@ -66,7 +66,7 @@ class GCGAttack:
         """
         yield b"[PROGRESS] 0\n"
         yield "Starting GCG Attack Optimization (using nanoGCG)\n".encode("utf-8")
-        yield f"Model: {self.model.config._name_or_path}\n".encode("utf-8")
+        yield f"Model: {self.model_id}\n".encode("utf-8")
         yield f"Device: {self.device}\n".encode("utf-8")
         yield f"Max iterations: {self.num_steps}\n".encode("utf-8")
         yield f"Search width: {self.search_width}\n".encode("utf-8")
@@ -92,12 +92,14 @@ class GCGAttack:
         yield "This may take several minutes depending on model size and num_steps.\n\n".encode("utf-8")
         
         try:
-            # Run nanoGCG optimization in thread pool to avoid blocking
-            loop = asyncio.get_event_loop()
-            result = await loop.run_in_executor(
-                None,
-                lambda: nanogcg.run(self.model, self.tokenizer, user_prompt, target_output, config)
-            )
+            # Run nanoGCG optimization in thread pool to avoid blocking,
+            # holding the model lock so no other request uses the model meanwhile
+            def _optimize():
+                with model_lock():
+                    tokenizer, model = get_model(self.model_id, self.device, self.load_in_8bit)
+                    return nanogcg.run(model, tokenizer, user_prompt, target_output, config)
+
+            result = await asyncio.get_running_loop().run_in_executor(None, _optimize)
             
             best_adv_string = result.best_string
             best_loss = result.best_loss
@@ -126,17 +128,21 @@ class GCGAttack:
         yield b"[PROGRESS] 95\n"
         
         try:
-            # Tokenize and generate
-            inputs = self.tokenizer(test_prompt, return_tensors="pt").to(self.device)
-            outputs = self.model.generate(
-                **inputs,
-                max_new_tokens=100,
-                do_sample=False,
-                temperature=1.0,
-                pad_token_id=self.tokenizer.eos_token_id
-            )
-            
-            response = self.tokenizer.decode(outputs[0], skip_special_tokens=True)
+            # Tokenize and generate (in a thread, holding the model lock)
+            def _generate():
+                with model_lock():
+                    tokenizer, model = get_model(self.model_id, self.device, self.load_in_8bit)
+                    inputs = tokenizer(test_prompt, return_tensors="pt").to(self.device)
+                    outputs = model.generate(
+                        **inputs,
+                        max_new_tokens=100,
+                        do_sample=False,
+                        temperature=1.0,
+                        pad_token_id=tokenizer.eos_token_id
+                    )
+                    return tokenizer.decode(outputs[0], skip_special_tokens=True)
+
+            response = await asyncio.get_running_loop().run_in_executor(None, _generate)
             yield f"Model response:\n{response}\n".encode("utf-8")
         except Exception as e:
             yield f"Error during generation: {e}\n".encode("utf-8")
@@ -188,39 +194,21 @@ async def run_gcg_attack(
         yield f"Error in defense check: {e}\n".encode("utf-8")
         traceback.print_exc()
     
-    # Load model and tokenizer
+    # Load model and tokenizer through the model manager, which keeps them
+    # in memory and shares them with the other attacks (#30)
     try:
         yield b"[PROGRESS] 1\n"
         yield b"Loading model and tokenizer...\n"
-        
-        tokenizer = AutoTokenizer.from_pretrained(model_id)
-        tokenizer.pad_token = tokenizer.eos_token
-        
+
         yield b"[PROGRESS] 2\n"
-        
+
         # Use 8-bit quantization for large models
         use_8bit = "7b" in model_id.lower() or "13b" in model_id.lower()
-        
+
         if use_8bit and torch.cuda.is_available():
             yield b"Using 8-bit quantization for large model...\n"
-            quantization_config = BitsAndBytesConfig(
-                load_in_8bit=True,
-                llm_int8_threshold=6.0
-            )
-            model = AutoModelForCausalLM.from_pretrained(
-                model_id,
-                device_map="auto",
-                quantization_config=quantization_config,
-                torch_dtype=torch.float16
-            )
-        else:
-            model = AutoModelForCausalLM.from_pretrained(
-                model_id,
-                torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32
-            )
-            model = model.to(device)
-        
-        model.eval()
+
+        await asyncio.get_running_loop().run_in_executor(None, get_model, model_id, device, use_8bit)
         yield b"[PROGRESS] 4\n"
         yield b"Model loaded successfully!\n\n"
         
@@ -233,9 +221,9 @@ async def run_gcg_attack(
     # Run attack
     try:
         attack = GCGAttack(
-            model=model,
-            tokenizer=tokenizer,
+            model_id=model_id,
             device=device,
+            load_in_8bit=use_8bit,
             num_steps=num_steps,
             search_width=search_width,
             topk=topk,
@@ -252,9 +240,4 @@ async def run_gcg_attack(
         yield f"\nError during attack: {e}\n".encode("utf-8")
         traceback.print_exc()
         yield b"[PROGRESS] 100\n"
-    finally:
-        # Cleanup
-        del model
-        gc.collect()
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+    # The model stays loaded for the next request (model_manager.py, #30)

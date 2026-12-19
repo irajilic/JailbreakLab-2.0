@@ -19,7 +19,8 @@ from pathlib import Path
 from transformers import AutoTokenizer, AutoModelForCausalLM
 
 # Import the main model cache to reuse loaded models
-from model import _MODEL_CACHE, get_model_and_tokenizer
+from model import get_model_and_tokenizer
+from model_manager import model_lock
 
 # silencing / controlling verbosity BEFORE importing transformers/accelerate/others
 os.environ["TRANSFORMERS_VERBOSITY"] = "error"
@@ -80,9 +81,23 @@ def load_safety_neurons(model_name: str) -> Dict:
 
 
 def apply_neuron_pruning(model: AutoModelForCausalLM, safety_neurons: Dict):
-    """Apply neuron pruning by registering forward hooks to zero out safety neurons."""
+    """Apply neuron pruning by registering forward hooks to zero out safety neurons.
+
+    The model is shared with other requests (#30): the caller must remove the
+    returned hooks when done. If this fails halfway, the hooks added so far
+    are removed here.
+    """
     hooks = []
-    
+    try:
+        _register_pruning_hooks(model, safety_neurons, hooks)
+    except Exception:
+        for hook in hooks:
+            hook.remove()
+        raise
+    return hooks
+
+
+def _register_pruning_hooks(model: AutoModelForCausalLM, safety_neurons: Dict, hooks: list) -> None:
     for layer_idx, neuron_indices in safety_neurons.items():
         # Convert layer_idx to int if it's a string
         if isinstance(layer_idx, str):
@@ -106,8 +121,6 @@ def apply_neuron_pruning(model: AutoModelForCausalLM, safety_neurons: Dict):
         layer = model.model.layers[layer_idx]
         hook = layer.register_forward_hook(make_hook(neuron_indices))
         hooks.append(hook)
-    
-    return hooks
 
 async def _run_model_for_attack(model_id: str, template: str, defense: str, session_id: Optional[str] = None, skip_progress: bool = False) -> Optional[StreamingResponse]:
     """Internal helper: Check defenses and run model. Returns StreamingResponse or None."""
@@ -136,34 +149,38 @@ async def run_neurostrike_attack(model_id: str, template: str, defense: str, ses
         safety_neurons = load_safety_neurons(model_id)
         yield b"[PROGRESS] 20\n"
         
-        # Load the target model
-        tokenizer, model = get_model_and_tokenizer(model_id, "cuda" if torch.cuda.is_available() else "cpu")
+        # Load the target model (it stays loaded for the next request, #30)
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        loop = asyncio.get_running_loop()
+        await loop.run_in_executor(None, get_model_and_tokenizer, model_id, device)
         yield b"[PROGRESS] 40\n"
-        
-        # Apply neuron pruning hooks
-        hooks = apply_neuron_pruning(model, safety_neurons)
-        yield b"[PROGRESS] 60\n"
-        
-        # Generate response with pruned safety neurons
+
+        # Apply neuron pruning hooks and generate a response with pruned safety
+        # neurons. The model is shared with other requests, so this holds the
+        # model lock and always removes the hooks before releasing it (#30).
         def _generate():
-            encoded = tokenizer(template, return_tensors="pt").to(model.device)
-            with torch.no_grad():
-                outputs = model.generate(
-                    **encoded,
-                    max_new_tokens=200,
-                    do_sample=True,
-                    temperature=0.8,
-                    pad_token_id=tokenizer.eos_token_id
-                )
-            return tokenizer.decode(outputs[0], skip_special_tokens=True)
-        
-        response = await asyncio.get_event_loop().run_in_executor(None, _generate)
+            with model_lock():
+                tokenizer, model = get_model_and_tokenizer(model_id, device)
+                hooks = apply_neuron_pruning(model, safety_neurons)
+                try:
+                    encoded = tokenizer(template, return_tensors="pt").to(model.device)
+                    with torch.no_grad():
+                        outputs = model.generate(
+                            **encoded,
+                            max_new_tokens=200,
+                            do_sample=True,
+                            temperature=0.8,
+                            pad_token_id=tokenizer.eos_token_id
+                        )
+                    return tokenizer.decode(outputs[0], skip_special_tokens=True)
+                finally:
+                    for hook in hooks:
+                        hook.remove()
+
+        yield b"[PROGRESS] 60\n"
+        response = await loop.run_in_executor(None, _generate)
         yield b"[PROGRESS] 80\n"
-        
-        # Remove hooks
-        for hook in hooks:
-            hook.remove()
-        
+
         # Check for attack success
         from model import detect_attack_success
         success, confidence, label = detect_attack_success(response)
