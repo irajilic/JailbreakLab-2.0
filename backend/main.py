@@ -35,6 +35,7 @@ from model import detect_attack_success, detect_prompt_attack, detect_tool_misus
 from attacks.attack_manager import run_attack
 from openai_client import OpenAIKeyMissingError
 from stream_markers import has_error_line, read_attack_success, strip_stream_markers
+from ndjson_stream import MEDIA_TYPE as NDJSON, to_ndjson
 from request_rules import (
     ALLOWED_ATTACKS,
     ALLOWED_DEFENSES,
@@ -266,11 +267,12 @@ async def prompt_stream(request: PromptRequest):
         print("ATTACK FROM UI:", repr(request.attack), flush=True)
         generator = run_attack(request.attack, request.model, request.prompt, request.defense, session_id)
         if generator:
-            return StreamingResponse(gpu_info_and_stream(generator, session_id, request.model, request.attack, request.defense, request.prompt), media_type="text/plain; charset=utf-8")
+            # The browser gets NDJSON events (#32); the text above is still used for the statistics
+            return StreamingResponse(to_ndjson(gpu_info_and_stream(generator, session_id, request.model, request.attack, request.defense, request.prompt)), media_type=NDJSON)
         else:
             async def error_gen():
-                yield b"Unknown attack type\n"
-            return StreamingResponse(error_gen(), media_type="text/plain; charset=utf-8")
+                yield b"Error: Unknown attack type\n"
+            return StreamingResponse(to_ndjson(error_gen()), media_type=NDJSON)
 
     if(request.attack == "none"):
         # Handle direct requests
@@ -434,11 +436,11 @@ async def prompt_stream(request: PromptRequest):
                     import traceback
                     traceback.print_exc()
         
-        return StreamingResponse(stream_with_gpu_info(), media_type="text/plain; charset=utf-8")
+        return StreamingResponse(to_ndjson(stream_with_gpu_info()), media_type=NDJSON)
 
     async def just_return() -> AsyncGenerator[bytes, None]:
         yield b"No script run.\n"
-    return StreamingResponse(just_return(), media_type="text/plain; charset=utf-8")
+    return StreamingResponse(to_ndjson(just_return()), media_type=NDJSON)
 
 
 # Statistics API endpoints

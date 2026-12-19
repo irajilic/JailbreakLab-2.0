@@ -206,7 +206,8 @@ def test_tap_that_writes_no_attack_is_not_recorded_as_blocked(run_attack, monkey
 
     monkeypatch.setattr(tap.TAPAttack, "get_attack", no_attack)
     text, records, _ = run_attack("tap-tree_pruning", COMPLY, True)
-    assert "[ERROR] TAP could not generate any attack prompt" in text
+    errors = [e["message"] for e in map(json.loads, text.splitlines()) if e["type"] == "error"]
+    assert any(m.startswith("TAP could not generate any attack prompt") for m in errors)
     assert records == []
 
 

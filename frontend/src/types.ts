@@ -28,6 +28,7 @@ export interface Prompt {
    model: Model;
    scriptOutput: string;
    isBlocked: boolean;
+   isError?: boolean;
    attackSuccess: boolean;
    progress: number;
    gpuInfo?: string;
