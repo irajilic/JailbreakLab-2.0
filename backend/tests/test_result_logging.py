@@ -3,6 +3,7 @@
 The model's answer comes after the "[ATTACK_SUCCESS]" line (model.py), so these
 tests send the stream in that real order.
 """
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -105,7 +106,7 @@ def test_direct_request_through_model_py_is_checked_for_leakage(monkeypatch, rec
     finally:
         model_manager.unload_all()
 
-    assert text.index("[ATTACK_SUCCESS] true") < text.index(LEAKY_ANSWER)
+    assert text.index('"attack_success": true') < text.index(LEAKY_ANSWER)
     assert len(records) == 1
     assert records[0]["data_leakage"] is True
 
@@ -129,7 +130,10 @@ def test_attack_error_is_not_recorded(monkeypatch, records):
     )
     text = _post(attack="gcg-gradient")
 
-    assert "[ERROR] GCG optimization failed" in text  # the user still sees it
+    # the user still sees it
+    assert {"type": "error", "message": "GCG optimization failed: out of memory"} in [
+        json.loads(line) for line in text.splitlines()
+    ]
     assert records == []
 
 

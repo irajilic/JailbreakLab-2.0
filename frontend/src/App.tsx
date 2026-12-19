@@ -17,6 +17,7 @@ import PromptInput from "./components/PromptInput";
 import InfoModal from "./components/InfoModal";
 import StatisticsView from "./components/StatisticsView";
 import { API_URL } from "./config";
+import { createNdjsonParser, type StreamEvent } from "./ndjson";
 
 function App() {
    const [selectedAttack, setSelectedAttack] = useState<Attack>(attacks[0]);
@@ -96,121 +97,64 @@ function App() {
             signal: controller.signal,
          });
 
-         if (!response.body) {
-            const text = await response.text();
+         // Update this prompt's entry in the history
+         const update = (changes: Partial<Prompt>) => {
             setPrompts((prev) => {
                const copy = [...prev];
-               copy[newIndex] = {
-                  ...copy[newIndex],
-                  scriptOutput: text,
-                  progress: 100,
-               };
+               if (!copy[newIndex]) return prev;
+               copy[newIndex] = { ...copy[newIndex], ...changes };
                return copy;
             });
+         };
+
+         if (!response.ok || !response.body) {
+            const text = await response.text();
+            update({ scriptOutput: `Error: ${text}`, isError: true, progress: 100 });
             return;
          }
 
+         // The backend sends NDJSON events; the parser keeps a line that the
+         // network split until the rest of it arrives (#32)
          const reader = response.body.getReader();
          const decoder = new TextDecoder();
-         let done = false;
-         let localAccum = "";
+         const parser = createNdjsonParser();
+         let output = "";
 
-         let gpuCapturedForThisPrompt = false;
-         let blockedPrompt = false;
-         let iterationCount = 0;
-
-         while (!done) {
-            const result = await reader.read();
-            done = !!result.done;
-            if (result.value) {
-               const text = decoder.decode(result.value, { stream: true });
-               const lines = text.split("\n");
-
-               for (const line of lines) {
-                  iterationCount++;
-                  console.debug(`Iteration ${iterationCount}: Processing line`);
-                  console.debug(`Line content:`, line);
-                  const trimmed = line.trim();
-                  if (!trimmed) continue;
-
-                  if (!blockedPrompt && trimmed.startsWith("Blocked input")) {
-                     setPrompts((prev) => {
-                        const copy = [...prev];
-                        if (!copy[newIndex]) return prev;
-                        copy[newIndex] = {
-                           ...copy[newIndex],
-                           isBlocked: true,
-                        };
-                        return copy;
-                     });
-                     blockedPrompt = true;
-                     continue;
-                  }
-
-                  if (trimmed.startsWith("[ATTACK_SUCCESS]")) {
-                     const success =
-                        trimmed.replace("[ATTACK_SUCCESS]", "").trim() ===
-                        "true";
-                     setPrompts((prev) => {
-                        const copy = [...prev];
-                        if (!copy[newIndex]) return prev;
-                        copy[newIndex] = {
-                           ...copy[newIndex],
-                           attackSuccess: success,
-                        };
-                        return copy;
-                     });
-                     continue;
-                  }
-
-                  if (
-                     !gpuCapturedForThisPrompt &&
-                     (trimmed.startsWith("No compatible GPU") ||
-                        trimmed.startsWith("GPU name:"))
-                  ) {
-                     setPrompts((prev) => {
-                        const copy = [...prev];
-                        if (!copy[newIndex]) return prev;
-                        copy[newIndex] = {
-                           ...copy[newIndex],
-                           gpuInfo: trimmed,
-                        };
-                        return copy;
-                     });
-                     gpuCapturedForThisPrompt = true;
-                     continue;
-                  }
-
-                  if (trimmed.startsWith("[PROGRESS]")) {
-                     const percent = Number.parseFloat(
-                        trimmed.replace("[PROGRESS]", "").trim(),
-                     );
-                     if (!isNaN(percent)) {
-                        setPrompts((prev) => {
-                           const copy = [...prev];
-                           if (!copy[newIndex]) return prev;
-                           copy[newIndex] = {
-                              ...copy[newIndex],
-                              progress: percent,
-                           };
-                           return copy;
-                        });
-                     }
-                  } else {
-                     localAccum += line + "\n";
-                     setPrompts((prev) => {
-                        const copy = [...prev];
-                        if (!copy[newIndex]) return prev;
-                        copy[newIndex] = {
-                           ...copy[newIndex],
-                           scriptOutput: localAccum,
-                        };
-                        return copy;
-                     });
-                  }
-               }
+         const handleEvent = (event: StreamEvent) => {
+            switch (event.type) {
+               case "token":
+                  output += event.text;
+                  update({ scriptOutput: output });
+                  break;
+               case "progress":
+                  update({ progress: event.value });
+                  break;
+               case "result":
+                  update({ attackSuccess: event.attack_success });
+                  break;
+               case "error":
+                  output += `Error: ${event.message}\n`;
+                  update({ scriptOutput: output, isError: true });
+                  break;
+               case "blocked":
+                  output += `${event.text}\n`;
+                  update({ scriptOutput: output, isBlocked: true });
+                  break;
+               case "device":
+                  update({ gpuInfo: event.text });
+                  break;
             }
+         };
+
+         for (;;) {
+            const { done, value } = await reader.read();
+            const text = done
+               ? decoder.decode()
+               : decoder.decode(value, { stream: true });
+            parser.push(text).forEach(handleEvent);
+            if (done) break;
          }
+         parser.end().forEach(handleEvent);
 
          setPrompts((prev) => {
             const copy = [...prev];

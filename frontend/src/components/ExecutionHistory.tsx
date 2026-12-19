@@ -40,7 +40,8 @@ export default function ExecutionHistory({
                   const scriptOutput = prompt.scriptOutput || "";
                   const wasCanceled =
                      scriptOutput.includes("Manually canceled");
-                  const hadError = scriptOutput.startsWith("Error:");
+                  const hadError =
+                     !!prompt.isError || scriptOutput.startsWith("Error:");
                   const isFinal =
                      (typeof prompt.progress === "number" &&
                         prompt.progress >= 100) ||

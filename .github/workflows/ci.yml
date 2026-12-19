@@ -73,6 +73,7 @@ jobs:
 
       - run: npm ci
       - run: npm run lint
+      - run: npm test
       # "build" runs tsc -b and then vite build
       - run: npm run build
 
