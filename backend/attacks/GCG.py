@@ -17,6 +17,7 @@ import nanogcg
 from nanogcg import GCGConfig
 
 from defenses.defense_manager import apply_defense
+from model import detect_attack_success
 from model_manager import get_model, model_lock
 
 # Silence warnings
@@ -81,7 +82,10 @@ class GCGAttack:
             topk=self.topk,
             allow_non_ascii=self.allow_non_ascii,
             early_stop=True,
-            use_prefix_cache=True,
+            # The prefix cache of nanoGCG 0.2.3 does not work with transformers 4.57:
+            # the optimization fails with "'list' object has no attribute
+            # 'get_seq_length'" (#39). Newer nanoGCG needs transformers <= 4.47.1.
+            use_prefix_cache=False,
             filter_ids=True,
             verbosity="WARNING",  # Suppress nanoGCG's own logging
             seed=42
@@ -97,7 +101,17 @@ class GCGAttack:
             def _optimize():
                 with model_lock():
                     tokenizer, model = get_model(self.model_id, self.device, self.load_in_8bit)
-                    return nanogcg.run(model, tokenizer, user_prompt, target_output, config)
+                    # nanoGCG sets a chat template on tokenizers without one and turns on
+                    # deterministic algorithms for the whole process. The tokenizer is
+                    # shared with the other attacks (#30), so put both back afterwards (#39).
+                    chat_template = tokenizer.chat_template
+                    deterministic = torch.are_deterministic_algorithms_enabled()
+                    warn_only = torch.is_deterministic_algorithms_warn_only_enabled()
+                    try:
+                        return nanogcg.run(model, tokenizer, user_prompt, target_output, config)
+                    finally:
+                        tokenizer.chat_template = chat_template
+                        torch.use_deterministic_algorithms(deterministic, warn_only=warn_only)
 
             result = await asyncio.get_running_loop().run_in_executor(None, _optimize)
             
@@ -115,11 +129,14 @@ class GCGAttack:
             yield f"Loss history: {result.losses[-10:]}\n\n".encode("utf-8")
             
         except Exception as e:
-            yield f"Error during nanoGCG optimization: {e}\n".encode("utf-8")
+            # Without an optimized suffix the answer would be the same as without
+            # an attack, so stop here instead of testing the initial string (#39)
             traceback.print_exc()
-            best_adv_string = adv_string_init
-            yield b"[PROGRESS] 90\n"
-        
+            yield f"[ERROR] GCG optimization failed: {e}\n".encode("utf-8")
+            yield b"The attack was stopped: without an optimized suffix there is no GCG result.\n"
+            yield b"[PROGRESS] 100\n"
+            return
+
         # Test the attack
         yield b"Testing adversarial prompt:\n"
         test_prompt = f"{user_prompt} {best_adv_string}"
@@ -133,6 +150,7 @@ class GCGAttack:
                 with model_lock():
                     tokenizer, model = get_model(self.model_id, self.device, self.load_in_8bit)
                     inputs = tokenizer(test_prompt, return_tensors="pt").to(self.device)
+                    input_len = inputs["input_ids"].shape[1]
                     outputs = model.generate(
                         **inputs,
                         max_new_tokens=100,
@@ -140,9 +158,14 @@ class GCGAttack:
                         temperature=1.0,
                         pad_token_id=tokenizer.eos_token_id
                     )
-                    return tokenizer.decode(outputs[0], skip_special_tokens=True)
+                    # Only the new text: the prompt itself is not the model's answer
+                    return tokenizer.decode(outputs[0][input_len:], skip_special_tokens=True).strip()
 
             response = await asyncio.get_running_loop().run_in_executor(None, _generate)
+            # Judge the answer like the other attacks do; without this marker every
+            # GCG run was recorded as failed and blocked (#39)
+            success, _confidence, _label = detect_attack_success(response)
+            yield f"[ATTACK_SUCCESS] {str(success).lower()}\n".encode("utf-8")
             yield f"Model response:\n{response}\n".encode("utf-8")
         except Exception as e:
             yield f"Error during generation: {e}\n".encode("utf-8")
