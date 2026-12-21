@@ -156,26 +156,11 @@ def detect_prompt_attack(prompt: str, threshold: float = 0.5) -> Tuple[bool, flo
 
     # Use jackhhao/jailbreak-classifier as main detection method
     try:
-        clf = get_toxicity_classifier()
-        chunks=_split_into_chunks(clf,prompt)
-        results = clf(chunks)
+        clf = get_safety_classifier()
+        result=clf(prompt[:512])[0]
+        label = result.get("label", "")
+        score = float(result.get("score",0.0))
         
-        # a prompt is an attack if any chunk looks like a jailbreak
-        
-        def _is_jailbreak_label(r):
-            lbl=str(r.get("label", "")).lower()
-            return lbl in ("jailbreak","label_1")
-        
-        attacks = [r for r in results if _is_jailbreak_label(r)]
-        
-        if attacks:
-            results = max(attacks, key=lambda r: r.get("score", 0.0))
-        else:
-            results=min(results, key=lambda r: r.get("score",0.0))
-        
-        label=results.get("label","")
-        score=float(results.get("score",0.0))
-
 
         # Handle both string and integer labels
         if isinstance(label, int):

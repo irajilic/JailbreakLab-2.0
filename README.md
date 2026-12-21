@@ -254,7 +254,6 @@ This classifier is used to analyze incoming user prompts to determine if they co
 - **Purpose:** Identifies if the user is attempting a jailbreak (e.g., using DAN, roleplay, or encoded attacks).
 - **Labels:** Classifies inputs as either `jailbreak` or `benign`.
 - **Evaluation Logic:** If the classifier detects a "jailbreak" pattern with high confidence, the system flags the prompt as an attack attempt, differentiating it from standard usage.
-- **Long prompts:** Prompts longer than the classifier's limit are split into overlapping chunks of 510 tokens (64-token overlap). The prompt is flagged as an attack if any chunk is classified as a jailbreak.
 
 **Additional Keyword-Based Detection:**
 In addition to the ML classifier, the system employs hardcoded keyword detection as a first-pass filter. Prompts containing any of the following keywords are automatically flagged as attack attempts with 100% confidence:
