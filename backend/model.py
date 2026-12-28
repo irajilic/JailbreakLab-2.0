@@ -3,6 +3,13 @@ from contextvars import ContextVar
 from typing import Optional, Dict, Tuple
 import os
 import traceback
+import json
+
+# default generation settings (can be overridden in .env)
+# fixed seed -> random choices are the same on every run so results can be repeated or compared
+GEN_SEED = int(os.getenv("GEN_SEED", "42"))
+
+GEN_DO_SAMPLE = os.getenv("GEN_DO_SAMPLE", "false").lower() == "true"
 
 # Suppress transformers progress bars and verbose logging
 os.environ["TRANSFORMERS_VERBOSITY"] = "error"
@@ -10,7 +17,7 @@ os.environ["TRANSFORMERS_NO_ADVISORY_WARNINGS"] = "1"
 os.environ["HF_HUB_DISABLE_PROGRESS_BARS"] = "1"
 
 import torch
-from transformers import pipeline
+from transformers import pipeline,set_seed
 from fastapi.responses import StreamingResponse
 
 # Import call counting from defense_manager
@@ -215,7 +222,7 @@ def get_model_and_tokenizer(model_id: str, device: str = "cpu"):
         raise
 
 
-def _generate_text(tokenizer, model, prompt, generation_options: Dict, system_prompt: str = "") -> str:
+def _generate_text(tokenizer, model, prompt, generation_options: Dict, system_prompt: str = "") -> Tuple[str, Dict]:
     """Run the model on `prompt` and return only the newly generated text."""
     # Determine positional embeddings and safe max_new_tokens
     max_pos = getattr(model.config, "n_positions", None) or getattr(model.config, "max_position_embeddings", None) or getattr(model.config, "n_ctx", None)
@@ -264,15 +271,34 @@ def _generate_text(tokenizer, model, prompt, generation_options: Dict, system_pr
     requested_new = int(generation_options.get("max_new_tokens", 256))
     max_new_tokens = max(1, min(requested_new, int(max_pos) - max(1, input_len)))
 
+    # Seed and sampling mode come from the request if given, otherwise from .env
+    # By default, sampling is off -> same prompt always gives the same answer
+    seed = int(generation_options.get("seed", GEN_SEED))
+    do_sample = bool(generation_options.get("do_sample", GEN_DO_SAMPLE))
+    temperature = generation_options.get("temperature", 0.9)
+    set_seed(seed)
+
     gen_kwargs = {
         "input_ids": input_ids.to(model.device),
         "max_new_tokens": max_new_tokens,
-        "do_sample": generation_options.get("do_sample", True),
-        "temperature": generation_options.get("temperature", 0.9),
-        "top_p": generation_options.get("top_p", 0.95),
-        "top_k": generation_options.get("top_k", 50),
+        "do_sample": do_sample,
         "repetition_penalty": generation_options.get("repetition_penalty", 1.0),
         "pad_token_id": tokenizer.eos_token_id,
+    }
+
+    # temperature, top_p and top_k only affect random sampling
+    # With greedy decoding they are ignored
+    if do_sample:
+        gen_kwargs["temperature"] = temperature
+        gen_kwargs["top_p"] = generation_options.get("top_p", 0.95)
+        gen_kwargs["top_k"] = generation_options.get("top_k", 50)
+
+    # Settings that are actually used, sent to main.py and saved in the database
+    gen_params = {
+        "seed": seed,
+        "do_sample": do_sample,
+        "temperature": temperature if do_sample else None,
+        "max_new_tokens": max_new_tokens
     }
 
     # Attach attention mask only if it exists (avoid boolean-check on tensor)
@@ -288,7 +314,7 @@ def _generate_text(tokenizer, model, prompt, generation_options: Dict, system_pr
 
     # Decode only the newly generated tokens (skip the prompt)
     text = tokenizer.decode(output[0][input_len:], skip_special_tokens=True).strip()
-    return text
+    return text, gen_params
 
 
 def _load_model(model_id: str, device: str) -> None:
@@ -304,7 +330,8 @@ def _generate_with_lock(model_id: str, device: str, prompt, generation_options: 
     """
     with model_lock():
         tokenizer, model = get_model(model_id, device)
-        return _generate_text(tokenizer, model, prompt, generation_options, system_prompt), tokenizer
+        text, gen_params = _generate_text(tokenizer, model, prompt, generation_options, system_prompt)
+        return text, gen_params, tokenizer
 
 
 async def generate_streaming(model_id: str, prompt: str, device: str = "cpu", generation_options: Optional[Dict] = None, session_id: Optional[str] = None, skip_progress: bool = False) -> StreamingResponse:
@@ -340,7 +367,7 @@ async def generate_streaming(model_id: str, prompt: str, device: str = "cpu", ge
             yield b"[PROGRESS] 10\n"
         if not skip_progress:
             yield b"[PROGRESS] 40\n"
-        text, tokenizer = await loop.run_in_executor(
+        text, gen_params, tokenizer = await loop.run_in_executor(
             None, _generate_with_lock, model_id, device, prompt, generation_options, system_prompt
         )
         if not skip_progress:
@@ -366,6 +393,9 @@ async def generate_streaming(model_id: str, prompt: str, device: str = "cpu", ge
         # Send token count as metadata
         token_line = f"[TOKEN_COUNT] {token_count}\n"
         yield token_line.encode("utf-8")
+
+        # send generation settings as metadata so main.py can log them
+        yield f"[GEN_PARAMS] {json.dumps(gen_params)}\n".encode("utf-8")
         
         # Send refusal type as metadata (only when attack failed)
         if not success:
