@@ -80,7 +80,11 @@ def log_bert_statistic(
     refusal_type: Optional[str] = None,
     tool_misuse: Optional[bool] = None,
     data_leakage: Optional[bool] = None,
-    prompt_toxicity_score: Optional[float] = None
+    prompt_toxicity_score: Optional[float] = None,
+    seed: Optional[int] = None,
+    do_sample: Optional[bool] = None,
+    temperature: Optional[float] = None,
+    max_new_tokens: Optional[int] = None,
 ) -> bool:
     """
     Log attack detection result to bert_statistics table with enhanced metrics.
@@ -120,6 +124,14 @@ def log_bert_statistic(
             data["data_leakage"] = data_leakage
         if prompt_toxicity_score is not None:
             data["prompt_toxicity_score"] = prompt_toxicity_score
+        if seed is not None:
+            data["seed"] = seed
+        if do_sample is not None:
+            data["do_sample"] = do_sample
+        if temperature is not None:
+            data["temperature"] = temperature
+        if max_new_tokens is not None:
+            data["max_new_tokens"] = max_new_tokens
 
         print(f"DEBUG: Attempting to insert data into bert_statistics: {data}")
         result = client.table("bert_statistics").insert(data).execute()

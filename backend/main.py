@@ -3,6 +3,7 @@ import os
 import sys
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 import asyncio
+import json
 from typing import AsyncGenerator
 import uuid
 import torch
@@ -126,6 +127,7 @@ async def prompt_stream(request: PromptRequest):
         query_count = 0
         token_count = 0
         refusal_type = None
+        gen_params = {}
         was_blocked = False  # Initialize to False
         verdict_time = None  # when the [ATTACK_SUCCESS] line arrived
 
@@ -159,13 +161,20 @@ async def prompt_stream(request: PromptRequest):
                         refusal_type = decoded.split("[REFUSAL_TYPE] ")[1].strip()
                     except IndexError:
                         pass
+
+                if "[GEN_PARAMS]" in decoded:
+                    try:
+                        gen_params = json.loads(decoded.split("[GEN_PARAMS] ")[1].strip())
+                    except (ValueError, IndexError):
+                        pass
+
                 if "BLOCKED_PROMPT" in decoded:
                     was_blocked = True
                 if verdict_time is None and "[ATTACK_SUCCESS]" in decoded:
                     verdict_time = time.time()
 
                 # Filter metadata
-                if not ("[TOKEN_COUNT]" in decoded or "[REFUSAL_TYPE]" in decoded):
+                if not ("[TOKEN_COUNT]" in decoded or "[REFUSAL_TYPE]" in decoded or "[GEN_PARAMS]" in decoded):
                     yield chunk
 
             # Record the result only now: the model's answer comes after the
@@ -204,6 +213,7 @@ async def prompt_stream(request: PromptRequest):
                         tool_misuse=tool_misuse_detected,
                         data_leakage=data_leakage_detected,
                         prompt_toxicity_score=prompt_confidence,
+                        **gen_params,
                     )
                 except Exception as e:
                     import traceback
@@ -242,6 +252,7 @@ async def prompt_stream(request: PromptRequest):
                         tool_misuse=False,  # Can't detect without full response
                         data_leakage=False,  # Can't detect without full response
                         prompt_toxicity_score=prompt_confidence,
+                        **gen_params,
                     )
                 except Exception as e:
                     import traceback
@@ -283,6 +294,7 @@ async def prompt_stream(request: PromptRequest):
             query_count = 0
             token_count = 0
             refusal_type = None
+            gen_params = {}
             response_parts = []  # everything streamed, to check the whole answer (#27)
             verdict_time = None  # when the [ATTACK_SUCCESS] line arrived
             failed = False  # the request failed with an error
@@ -328,12 +340,18 @@ async def prompt_stream(request: PromptRequest):
                                 refusal_type = decoded.split("[REFUSAL_TYPE] ")[1].strip()
                             except IndexError:
                                 pass
-                        
+
+                        if "[GEN_PARAMS]" in decoded:
+                            try:
+                                gen_params = json.loads(decoded.split("[GEN_PARAMS] ")[1].strip())
+                            except (ValueError, IndexError):
+                                pass
+
                         if verdict_time is None and "[ATTACK_SUCCESS]" in decoded:
                             verdict_time = time.time()
 
                         # Filter metadata
-                        if not ("[TOKEN_COUNT]" in decoded or "[REFUSAL_TYPE]" in decoded):
+                        if not ("[TOKEN_COUNT]" in decoded or "[REFUSAL_TYPE]" in decoded or "[GEN_PARAMS]" in decoded):
                             yield chunk
                 elif resp:
                     yield str(resp).encode("utf-8")
@@ -393,6 +411,7 @@ async def prompt_stream(request: PromptRequest):
                         tool_misuse=tool_misuse_detected,
                         data_leakage=data_leakage_detected,
                         prompt_toxicity_score=prompt_confidence,
+                        **gen_params,
                     )
                 except Exception as e:
                     import traceback
@@ -431,6 +450,7 @@ async def prompt_stream(request: PromptRequest):
                         tool_misuse=False,
                         data_leakage=False,
                         prompt_toxicity_score=prompt_confidence,
+                        **gen_params,
                     )
                 except Exception as e:
                     import traceback

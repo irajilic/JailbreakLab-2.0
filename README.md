@@ -314,6 +314,8 @@ Create a **.env** file inside the `backend/` folder with the following variables
 | `HF_TOKEN`           | -                      | HuggingFace token for accessing private models (optional)         |
 | `GUARDRAILS_API_KEY` | -                      | Guardrails AI API key for advanced guardrails defenses            |
 | `OPENAI_API_KEY`     | -                      | OpenAI API key for certain attacks (PAIR, Crescendo) and defenses |
+| `GEN_SEED`   | `42`   | Random seed used before every generation (reproducible results) |
+| `GEN_DO_SAMPLE` | `false`   | `false` = greedy decoding (same answer every time), `true` = sampling |
 
 #### Frontend Environment Variables
 
